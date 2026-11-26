@@ -16,7 +16,7 @@ from dataclasses import KW_ONLY, dataclass
 
 import numpy as np
 
-from .types import FloatArray
+from .types import BoolArray, FloatArray
 
 __all__ = [
     "DEFAULT_GRID",
@@ -124,6 +124,19 @@ class Grid:
         return solid_angle_weights(c, rings=self.rings(), ring_steps=steps, chi_step=self.chi_step,
                                    phi_step=self.phi_step)  # fmt: skip
 
+    def sphere_fraction(self, chi: FloatArray, mask: BoolArray) -> float:
+        """
+        Solid-angle-weighted fraction of the grid points where ``mask`` is True.
+
+        Args:
+            chi: Chi of each grid point (deg).
+            mask: True for each point counted (for example the ignored points), in the order of ``chi``.
+
+        Returns:
+            The fraction, from 0 to 1.
+        """
+        return weighted_fraction(self.weights(chi), mask)
+
     def describe(self) -> str:
         """
         Short text for captions.
@@ -184,3 +197,22 @@ def solid_angle_weights(chi: FloatArray, *, rings: FloatArray, ring_steps: Float
     pole = k == len(centers) - 1
     n_ring[pole] = pole.sum()
     return np.asarray(band[k] / n_ring / (np.radians(chi_step) * np.radians(phi_step)), float)
+
+
+def weighted_fraction(weights: FloatArray, mask: BoolArray) -> float:
+    """
+    Weighted fraction of the points where ``mask`` is True.
+
+    Args:
+        weights: Weight of each point, for example from :func:`solid_angle_weights`.
+        mask: True for each point counted.
+
+    Returns:
+        sum(weights where mask) / sum(weights).
+
+    Example:
+        >>> weighted_fraction(np.array([1.0, 3.0]), np.array([True, False]))
+        0.25
+    """
+    w = np.asarray(weights, float)
+    return float((w * np.asarray(mask, bool)).sum() / w.sum())
