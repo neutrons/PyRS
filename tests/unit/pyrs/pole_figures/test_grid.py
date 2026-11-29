@@ -18,6 +18,30 @@ def test_grid_points_pf_grid() -> None:
     assert (chi[-1], phi[-1]) == (90, 0)
 
 
+@pytest.mark.parametrize(("chi_step", "phi_step"), [
+    (0.0, 5.0), (-10.0, 5.0), (90.5, 5.0), (np.nan, 5.0), (10.0, 0.0), (10.0, -5.0), (10.0, 361.0), (10.0, np.inf),
+])  # fmt: skip
+def test_grid_bad_step_raises(chi_step: float, phi_step: float) -> None:
+    # Arrange
+    steps = (chi_step, phi_step)
+
+    # Act / Assert
+    with pytest.raises(ValueError, match="must be above 0 and at most"):
+        Grid(*steps)
+
+
+@pytest.mark.parametrize(("chi_step", "phi_step", "n_points"), [(90.0, 360.0, 2), (0.5, 1.0, 64801)])
+def test_grid_steps_at_limits_accepted(chi_step: float, phi_step: float, n_points: int) -> None:
+    # Arrange
+    grid = Grid(chi_step, phi_step)
+
+    # Act
+    chi, _ = grid.points()
+
+    # Assert
+    assert len(chi) == n_points
+
+
 def test_solid_angle_weights_cover_hemisphere() -> None:
     # Arrange
     chi, _ = Grid(10, 5).points()

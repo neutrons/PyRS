@@ -2,7 +2,7 @@
 SampleMesh on the STL fixture shapes: PF's shape table, the indexed tracer against the brute-force one, and trimesh.
 
 The fixtures are slab, c_channel, hex_tube, hollow_box_cavity, hollow_sphere, plate_windows_pocket, two_blocks and
-brass cylinders (the STL fixtures). The trimesh cross-checks skip when trimesh is not installed.
+brass cylinders (the STL fixtures). trimesh is a test dependency, so its cross-checks always run.
 """
 
 from typing import Any
@@ -10,6 +10,7 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 import pytest
+import trimesh
 
 from pyrs.pole_figures.core.stl_mesh import SampleMesh
 from tests.util.pole_figures_helpers import SLAB_SIZE_MM, STL_DIR, read_csv_rows, slab_mesh, trace_brute
@@ -210,9 +211,9 @@ def test_indexed_trace_paths_match_pf(
 @pytest.fixture(scope="module", params=SHAPES)
 def trimesh_case(request: pytest.FixtureRequest) -> dict[str, Any]:
     """Inside flags and paths from SampleMesh and from trimesh for random points around one shape."""
-    trimesh = pytest.importorskip("trimesh")
     name = request.param
     tm = trimesh.load(STL_DIR / name, force="mesh", process=False)
+    assert isinstance(tm, trimesh.Trimesh)  # force="mesh" returns one mesh; narrows the type for mypy
     m = SampleMesh.from_stl(STL_DIR / name)
     rng = np.random.default_rng(3)
     pts = m.lo - 1 + rng.uniform(0, 1, (2000, 3)) * (m.size + 2)

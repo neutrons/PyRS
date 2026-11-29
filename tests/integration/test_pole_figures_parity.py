@@ -15,6 +15,7 @@ import pytest
 from pyrs.pole_figures.core.correction import Beams, gauge_corrections
 from pyrs.pole_figures.core.geometry import Mount, MountConventions
 from pyrs.pole_figures.core.grid import Grid, solid_angle_weights
+from pyrs.pole_figures.core.polefig import PolePeak
 from pyrs.pole_figures.core.prediction import Plane, predict_plane
 from pyrs.pole_figures.core.stl_mesh import SampleMesh
 from pyrs.pole_figures.core.types import no_count_progress
@@ -126,20 +127,30 @@ def run_corrections(request: pytest.FixtureRequest, cfg: dict[str, Any], ref_con
     Corrections on every 12th point plus every point with a correction of 2 to 5 (where the ignored flag can flip).
 
     chi and phi come from PF's CSV, omega and the fitted 2theta from fitted_peaks.json. The full runs 6494 to 6497
-    matched PF (F, path, correction and all ignored flags).
+    matched PF (F, path, correction and all ignored flags). The ignored flags come from a PolePeak built on these
+    corrections with PF's rates and the config's cutoff, so they are the ones the analysis uses.
     """
     run = request.param
     rows = read_csv_rows(REFERENCE / f"pole_figure_{run}_{RUNS[run]}.csv")
     want_corr = col(rows, "correction")
     keep = np.array([i % 12 == 0 or 2 < want_corr[i] < 5 for i in range(len(rows))])
     beams = Beams(incident_width=4.0, incident_height=4.0, diffracted_width=3.0)
-    g = gauge_corrections(run_mount(ref_conventions, fitted, run), beams=beams, chi=col(rows, "chi")[keep],
-                          phi=col(rows, "phi")[keep], mesh=slab_stl, center=cfg["sample"]["gauge_center_mm"], mu=0.140,
-                          n_points=40000, progress=no_count_progress, workers="auto")  # fmt: skip
+    mount = run_mount(ref_conventions, fitted, run)
+    chi, phi = col(rows, "chi")[keep], col(rows, "phi")[keep]
+    g = gauge_corrections(mount, beams=beams, chi=chi, phi=phi, mesh=slab_stl,
+                          center=cfg["sample"]["gauge_center_mm"], mu=0.140, n_points=40000,
+                          progress=no_count_progress, workers="auto")  # fmt: skip
+    f = fitted[run]
+    peak = PolePeak(run=run, hkl=RUNS[run], title="", two_theta=f["two_theta"], fwhm=f["fwhm"],
+                    wavelength_A=f["wavelength_A"], beams=beams, mount=mount, chi=chi, phi=phi,
+                    count_s=col(rows, "count_s")[keep], rate=col(rows, "raw_net_per_s")[keep],
+                    sigma=col(rows, "raw_sigma_per_s")[keep], gauge=g, cutoff=cfg["ignore_if_correction_above"],
+                    mu=0.140, method="window", h=mount.poles(chi, phi))  # fmt: skip
     got = {"F_mm3": g.F, "mean_path_mm": g.mean_path, "sampled_vy_offset_mm": g.vy_offset,
            "sampled_vy_rms_mm": g.vy_rms, "correction": g.correction}  # fmt: skip
     want = {name: col(rows, name)[keep] for name in (*got, "ignored")}
-    return {"keep": keep, **{f"got_{k}": v for k, v in got.items()}, **{f"want_{k}": v for k, v in want.items()}}
+    return {"keep": keep, "got_ignored": peak.ignored, **{f"got_{k}": v for k, v in got.items()},
+            **{f"want_{k}": v for k, v in want.items()}}  # fmt: skip
 
 
 @pytest.mark.parametrize(
@@ -163,7 +174,7 @@ def test_corrections_ignored_flags_match_pf(run_corrections: dict[str, np.ndarra
     res = run_corrections
 
     # Act
-    ignored = res["got_correction"] > 3.0
+    ignored = res["got_ignored"]
 
     # Assert
     np.testing.assert_array_equal(ignored, res["want_ignored"] == 1)

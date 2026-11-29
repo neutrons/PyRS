@@ -37,6 +37,9 @@ class Grid:
         phi_step: Step along each ring, and on every ring unless equal_spacing (deg, default: 5).
         equal_spacing: Coarser phi steps on the high-chi rings (default: False).
 
+    Raises:
+        ValueError: If ``chi_step`` is not above 0 and at most 90 deg, or ``phi_step`` not above 0 and at most 360 deg.
+
     Example:
         >>> Grid(equal_spacing=True).ring_phi_step(60.0)
         10.0
@@ -46,6 +49,12 @@ class Grid:
     phi_step: float = 5.0
     _: KW_ONLY
     equal_spacing: bool = False
+
+    def __post_init__(self) -> None:
+        """Refuse a step that is not finite, not positive, or wider than its range: ValueError."""
+        for name, step, top in (("chi_step", self.chi_step, 90.0), ("phi_step", self.phi_step, 360.0)):
+            if not (np.isfinite(step) and 0 < step <= top):
+                raise ValueError(f"Grid {name} must be above 0 and at most {top:g} deg, got {step!r}")
 
     def rings(self) -> FloatArray:
         """

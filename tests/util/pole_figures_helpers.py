@@ -32,7 +32,12 @@ REFERENCE = FIXTURES / "reference" / "slab_vx29.4vy19.75"  # the reference scrip
 HB2B_SUBSET = FIXTURES / "hb2b" / "HB2B_6494_subset.h5"
 #: the full reduced reference runs HB2B_6494.h5 to HB2B_6497.h5 (not in git): HIDRA_PF_TEST_DATA, else a local folder
 TEST_DATA = Path(os.environ.get("HIDRA_PF_TEST_DATA", FIXTURES / "hb2b"))
-needs_data = pytest.mark.skipif(not (TEST_DATA / "HB2B_6494.h5").exists(), reason="HB2B test files not present")
+#: the runs the full-data tests read; they skip unless every one is in TEST_DATA
+HB2B_RUNS = ("6494", "6495", "6496", "6497")
+needs_data = pytest.mark.skipif(
+    not all((TEST_DATA / f"HB2B_{run}.h5").exists() for run in HB2B_RUNS),
+    reason="needs the reduced runs HB2B_6494.h5 to HB2B_6497.h5 in the folder named by HIDRA_PF_TEST_DATA",
+)
 
 #: the reference sample (the slab STL): an axis-aligned box from the origin, vx x vy x vz (mm)
 SLAB_SIZE_MM = (35.4, 54.6, 3.3)

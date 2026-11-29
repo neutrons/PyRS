@@ -10,6 +10,8 @@ from pyrs.pole_figures.core import runs
 from pyrs.pole_figures.core.runs import RunData, read_run, run_number
 from tests.util.pole_figures_helpers import replace_dataset, write_reduced_run
 
+from pyrs.dataobjects.constants import HidraConstants
+
 
 # ---------------------------------------------------------------- run numbers and file checks
 @pytest.mark.parametrize(("name", "want"), [("x/HB2B_6494.h5", "6494"), ("other_file.h5", "other_file")])
@@ -43,6 +45,48 @@ def test_read_run_not_hdf5_raises(tmp_path: Path) -> None:
     # Act / Assert
     with pytest.raises(ValueError, match="cannot read"):
         read_run(f)
+
+
+def _group_in_place_of(path: Path, name: str) -> None:
+    """Put an HDF5 group where the dataset ``name`` is, or would be (a malformed file)."""
+    with h5py.File(path, "a") as h:
+        if name in h:
+            del h[name]
+        h.create_group(name)
+
+
+@pytest.mark.parametrize(("name", "kind", "match"), [
+    ("instrument/monochromator setting/wave length", "empty", "holds no value"),
+    ("instrument/monochromator setting/wave length", "group", "is not a dataset"),
+    ("raw data/logs/chi", "group", "is not a dataset"),
+    ("raw data/logs/chi", "text", "does not hold numbers"),
+    ("raw data/logs/vx", "group", "is not a dataset"),
+    ("reduced diffraction data/main", "group", "is not a dataset"),
+])  # fmt: skip
+def test_read_run_malformed_dataset_raises(tmp_path: Path, name: str, kind: str, match: str) -> None:
+    """A truncated or hand-edited file raises ValueError naming the file, never IndexError or TypeError."""
+    # Arrange
+    path = write_reduced_run(tmp_path / "HB2B_31.h5", position=(1.0, 2.0, 3.0))
+    if kind == "group":
+        _group_in_place_of(path, name)
+    else:
+        replace_dataset(path, name, np.array([], float) if kind == "empty" else np.array([b"a"] * 6))
+
+    # Act / Assert
+    with pytest.raises(ValueError, match=f"HB2B_31.h5: .*{match}"):
+        read_run(path)
+
+
+def test_read_run_title_group_reads_as_empty(tmp_path: Path) -> None:
+    # Arrange
+    path = write_reduced_run(tmp_path / "HB2B_32.h5")
+    _group_in_place_of(path, "raw data/logs/run_title")
+
+    # Act
+    title = read_run(path).title
+
+    # Assert
+    assert title == ""
 
 
 def test_read_run_nan_wavelength_raises(tmp_path: Path) -> None:
@@ -128,10 +172,9 @@ def test_read_run_title_is_decoded(tmp_path: Path, stored: np.ndarray, want: str
 
 
 def test_hdf5_paths_match_pyrs_hidra_constants() -> None:
-    """The file paths and log names are HidraConstants' strings. Skipped where PyRS is absent."""
+    """The file paths and log names are HidraConstants' strings."""
     # Arrange
-    constants = pytest.importorskip("pyrs.dataobjects.constants")
-    hc = constants.HidraConstants
+    hc = HidraConstants
 
     # Act
     expected = (f"{hc.RAW_DATA}/{hc.SAMPLE_LOGS}", f"{hc.REDUCED_DATA}/{hc.REDUCED_MAIN}",
