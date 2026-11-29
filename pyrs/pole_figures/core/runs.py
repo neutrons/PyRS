@@ -208,13 +208,16 @@ def read_run(path: str | Path) -> RunData:
             missing = [k for k in LOG_KEYS if k not in L]
             if missing:
                 raise ValueError(f"{path.name} lacks the logs {', '.join(missing)}")
-            d = {k: np.asarray(L[k][()], float).reshape(-1) for k in LOG_KEYS}
-            x = np.asarray(h[REDUCED_2THETA_PATH][()], float)
-            y = np.asarray(h[REDUCED_MAIN_PATH][()], float)
+            d = {k: _numbers(path, L[k], name=f"log {k}").reshape(-1) for k in LOG_KEYS}
+            x = _numbers(path, h[REDUCED_2THETA_PATH], name=REDUCED_2THETA_PATH)
+            y = _numbers(path, h[REDUCED_MAIN_PATH], name=REDUCED_MAIN_PATH)
             n_log = _check_lengths(path, d, x=x, y=y)
-            pos, notes = _read_position(L, n_log)
+            pos, notes = _read_position(path, L, n_log=n_log)
             title = _read_title(L)
-            lam = float(np.asarray(h[WAVELENGTH_PATH][()], float).reshape(-1)[0])
+            lams = _numbers(path, h[WAVELENGTH_PATH], name=WAVELENGTH_PATH).reshape(-1)
+            if not lams.size:
+                raise ValueError(f"{path.name}: {WAVELENGTH_PATH} holds no value")
+            lam = float(lams[0])
     except OSError as exc:
         raise ValueError(f"cannot read {path.name}: {exc}") from exc
     if not (np.isfinite(lam) and 0.5 <= lam <= 5.0):
@@ -279,9 +282,25 @@ def _check_lengths(path: Path, logs: dict[str, FloatArray], *, x: FloatArray, y:
     return n
 
 
+def _numbers(path: Path, node: object, *, name: str) -> FloatArray:
+    """
+    The values of a numeric dataset as floats.
+
+    Raises:
+        ValueError: If ``node`` is not a dataset (a group stored under that name) or its values are not numbers. The
+            message names the file and the dataset.
+    """
+    if not isinstance(node, h5py.Dataset):
+        raise ValueError(f"{path.name}: {name} is not a dataset")
+    try:
+        return np.asarray(node[()], float)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{path.name}: {name} does not hold numbers ({exc})") from exc
+
+
 def _read_title(logs: h5py.Group) -> str:
     """The run title from the logs: the first value, decoded as UTF-8 (bad bytes replaced), "" when absent."""
-    if "run_title" not in logs:
+    if not isinstance(logs.get("run_title"), h5py.Dataset):
         return ""
     v = np.asarray(logs["run_title"][()]).reshape(-1)
     if not v.size:
@@ -290,15 +309,20 @@ def _read_title(logs: h5py.Group) -> str:
     return first.decode("utf-8", errors="replace") if isinstance(first, bytes) else str(first)
 
 
-def _read_position(logs: h5py.Group, n_log: int) -> tuple[FloatArray, list[str]]:
-    """vx, vy, vz per sub-run (NaN where absent) and notes on logs that are absent or of the wrong length."""
+def _read_position(path: Path, logs: h5py.Group, *, n_log: int) -> tuple[FloatArray, list[str]]:
+    """
+    vx, vy, vz per sub-run (NaN where absent) and notes on logs that are absent or of the wrong length.
+
+    Raises:
+        ValueError: If a position log is present but is not a numeric dataset (see :func:`_numbers`).
+    """
     pos = np.full((n_log, 3), np.nan)
     absent, notes = [], []
     for j, k in enumerate(POSITION_KEYS):
         if k not in logs:
             absent.append(k)
             continue
-        v = np.asarray(logs[k][()], float).reshape(-1)  # (n,) or (n, 1)
+        v = _numbers(path, logs[k], name=f"log {k}").reshape(-1)  # (n,) or (n, 1)
         if v.size != n_log:
             notes.append(f"{k} log has {v.size} values for {n_log} sub-runs")
         else:
