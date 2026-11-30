@@ -30,7 +30,7 @@ from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 from PIL import Image
 from scipy.spatial import ConvexHull, QhullError
 
-from ..core.correction import Beams
+from ..core.correction import Beams, ignored_mask
 from ..core.gauge import gauge_points
 from ..core.geometry import Mount
 from ..core.polefig import PolePeak
@@ -169,7 +169,7 @@ class FrameRenderer:
         self._gauge_points, self._gauge_volume = gauge_points(
             m, incident_width=beams.incident_width, incident_height=beams.incident_height,
             diffracted_width=beams.diffracted_width, n_points=GAUGE_POINTS, seed=GAUGE_SEED)  # fmt: skip
-        self._ignored: BoolArray = ~(track.correction <= cutoff)  # inf and NaN (gauge misses the sample) are ignored
+        self._ignored: BoolArray = ignored_mask(track.correction, cutoff=cutoff)
         self._xy_all: FloatArray = project(track.poles, view=view)
         self._palette: Image.Image | None = None  # one 256-color palette for every frame (from the first frame drawn)
 
