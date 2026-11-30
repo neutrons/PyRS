@@ -26,6 +26,7 @@ import numpy as np
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 
+from ..core.correction import ignored_mask
 from ..core.prediction import PlanePrediction, Prediction
 from ..core.projection import ViewFrom
 from ..core.types import FloatArray
@@ -74,7 +75,7 @@ def _draw_path(ax: Axes, q: PlanePrediction, *, cl: list[FloatArray], lnorm: mco
 
 def _draw_corr(ax: Axes, pred: Prediction, *, q: PlanePrediction, cl: list[FloatArray], cnorm: mcolors.LogNorm,
                cmax: float, view: ViewFrom, vz_name: str) -> None:  # fmt: skip
-    ign = q.correction > cmax
+    ign = ignored_mask(q.correction, cutoff=cmax)
     pf_frame(ax, view=view, vz_name=vz_name)
     draw_cells(ax, cl, values=clip_correction(q.correction, cnorm), ignored=ign, norm=cnorm, cmap=CORR_CMAP,
                view=view, ignored_colored=True)  # fmt: skip

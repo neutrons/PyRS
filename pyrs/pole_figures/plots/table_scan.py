@@ -18,6 +18,7 @@ import matplotlib.colors as mcolors
 import numpy as np
 from matplotlib.figure import Figure
 
+from ..core.correction import ignored_mask
 from ..core.prediction import PlanePrediction, Prediction
 from ..core.projection import ViewFrom
 from ..core.table_scan import PlaneScan, phi_travel
@@ -75,7 +76,7 @@ def draw_table_scan(
         vz_name: Label of +vz, for example "BD" (default: "vz").
     """
     q = pred.planes[index]
-    keep = np.isfinite(q.correction) & (q.correction <= scan.cutoff)
+    keep = ~ignored_mask(q.correction, cutoff=scan.cutoff)
     times = scan_times(q, scan)
     fig.clear()
     gs = fig.add_gridspec(1, 3, width_ratios=(1, 0.12, 0.045), wspace=0.04, left=0.03, right=0.9, top=0.84,
