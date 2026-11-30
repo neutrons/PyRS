@@ -33,6 +33,7 @@ from pydantic import ValidationError
 from qtpy.QtCore import QObject, QThreadPool, Signal  # type: ignore[attr-defined]
 from qtpy.QtWidgets import QLabel, QProgressBar, QPushButton
 
+from pyrs.pole_figures.core.correction import ignored_mask
 from pyrs.pole_figures.core.prediction import Plane, Prediction, predict
 from pyrs.pole_figures.io.predicted_csv import write_predicted_csv
 from pyrs.pole_figures.plots.beam_gif import GifSettings, frame_indices, predicted_beam_gif
@@ -442,7 +443,7 @@ class PredictPresenter(QObject):
         out = {}
         for q in self.result.planes:
             w = g.weights(q.chi)
-            out[q.plane.hkl] = float((w * (q.correction > self.cutoff())).sum() / w.sum())
+            out[q.plane.hkl] = float((w * ignored_mask(q.correction, cutoff=self.cutoff())).sum() / w.sum())
         return out
 
     def _update_sphere_label(self) -> None:
