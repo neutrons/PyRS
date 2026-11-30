@@ -14,7 +14,7 @@ import pytest
 
 from pyrs.pole_figures.core.correction import Beams, gauge_corrections
 from pyrs.pole_figures.core.geometry import Mount, MountConventions
-from pyrs.pole_figures.core.grid import Grid, solid_angle_weights
+from pyrs.pole_figures.core.grid import Grid
 from pyrs.pole_figures.core.polefig import PolePeak
 from pyrs.pole_figures.core.prediction import Plane, predict_plane
 from pyrs.pole_figures.core.stl_mesh import SampleMesh
@@ -206,7 +206,7 @@ def plane_prediction(request: pytest.FixtureRequest, cfg: dict[str, Any], ref_co
     beams = Beams(incident_width=4.0, incident_height=4.0, diffracted_width=cfg["beams"]["diffracted_width_mm"])
     chi_step, phi_step = cfg["predict"]["chi_step"], cfg["predict"]["phi_step"]
     chi_all, _ = Grid(chi_step, phi_step).points()
-    w_all = solid_angle_weights(chi_all, chi_step=chi_step, phi_step=phi_step)
+    w_all = Grid(chi_step, phi_step).weights(chi_all)
     rows = [r for r in predicted_rows if r["hkl"] == p["hkl"]]
     keep = [i for i, r in enumerate(rows) if i % 8 == 0 or 2 < float(r["correction"]) < 5]
     sub = [rows[i] for i in keep]

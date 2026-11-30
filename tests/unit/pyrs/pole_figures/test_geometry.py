@@ -89,7 +89,8 @@ def test_pole_phi_sense_changes_the_pole() -> None:
 
 @pytest.mark.parametrize(
     "conv",
-    [MountConventions(), CONV, MountConventions(vx_up=False), CYLINDER, MountConventions(sample_to_instrument=TILTED),
+    [MountConventions(), CONV, MountConventions(vx_up=False), CYLINDER,
+     MountConventions(mount_from="matrix", sample_to_instrument=TILTED),
      MountConventions(phi_sense="counterclockwise_from_above", chi_tilts_up_axis_toward_Q=False)],
     ids=["default", "plus_vy", "vx_down", "cylinder", "tilted", "ccw_chi_reversed"],
 )  # fmt: skip
@@ -267,10 +268,25 @@ def test_from_dict_ignores_note_keys() -> None:
         ({"vx_up": "false"}, "vx_up must be true or false"),
         ({"eta_up_sign": 0.0}, "eta_up_sign"),
         ({"up_axis": "+vz", "q_axis": "-vz"}, "different"),
-        ({"sample_to_instrument": (1, 0, 0, 0, 2, 0, 0, 0, 1)}, "not a rotation"),
-        ({"sample_to_instrument": (-1, 0, 0, 0, 1, 0, 0, 0, 1)}, "reflection"),
+        ({"mount_from": "matrix", "sample_to_instrument": (1, 0, 0, 0, 2, 0, 0, 0, 1)}, "not a rotation"),
+        ({"mount_from": "matrix", "sample_to_instrument": (-1, 0, 0, 0, 1, 0, 0, 0, 1)}, "reflection"),
+        ({"mount_from": "tilted"}, "mount_from must be one of"),
+        ({"mount_from": "matrix", "sample_to_instrument": (1, 0, 0)}, "needs 9 values"),
+        ({"sample_to_instrument": TILTED}, "mount_from is 'axes'"),
+        ({"mount_from": "matrix", "up_axis": "+vz", "q_axis": "+vx"}, "mount_from is 'matrix'"),
     ],
-    ids=["phi_sense", "vx_up", "eta_up_sign", "parallel_axes", "not_rotation", "reflection"],
+    ids=[
+        "phi_sense",
+        "vx_up",
+        "eta_up_sign",
+        "parallel_axes",
+        "not_rotation",
+        "reflection",
+        "mount_from",
+        "matrix_size",
+        "matrix_unused",
+        "axes_unused",
+    ],  # fmt: skip
 )
 def test_conventions_bad_value_raises(kwargs: dict, message: str) -> None:
     # Arrange
@@ -279,6 +295,28 @@ def test_conventions_bad_value_raises(kwargs: dict, message: str) -> None:
     # Act / Assert
     with pytest.raises(ValueError, match=message):
         MountConventions(**bad)
+
+
+@pytest.mark.parametrize(
+    ("block", "want"),
+    [
+        ({"sample_to_instrument": list(TILTED)}, MountConventions(mount_from="matrix", sample_to_instrument=TILTED)),
+        ({"sample_to_instrument": None, "up_axis": "+vz", "q_axis": "+vx"},
+         MountConventions(up_axis="+vz", q_axis="+vx")),
+    ],
+    ids=["matrix", "null"],
+)  # fmt: skip
+def test_from_dict_block_without_mount_from(block: dict, want: MountConventions) -> None:
+    """A conventions block written before mount_from existed loads with the mount it meant."""
+    # Arrange
+    d = block
+
+    # Act
+    conv = MountConventions.from_dict(d)
+
+    # Assert
+    np.testing.assert_array_equal(conv.M0, want.M0)
+    assert conv.mount_from == want.mount_from
 
 
 # ---------------------------------------------------------------- mount matrices
@@ -357,7 +395,7 @@ def test_matrix_mount_equals_axis_mount() -> None:
     mat = (0.0, 0.0, 1.0, 0.0, -1.0, 0.0, 1.0, 0.0, 0.0)  # rows: up, across, Q in vx, vy, vz
 
     # Act
-    conv = MountConventions(sample_to_instrument=mat)
+    conv = MountConventions(mount_from="matrix", sample_to_instrument=mat)
 
     # Assert
     assert np.array_equal(conv.M0, CYLINDER.M0)
@@ -368,7 +406,7 @@ def test_typed_tilted_matrix_is_made_orthonormal() -> None:
     typed = TILTED
 
     # Act
-    conv = MountConventions(sample_to_instrument=typed)
+    conv = MountConventions(mount_from="matrix", sample_to_instrument=typed)
 
     # Assert
     np.testing.assert_allclose(conv.M0 @ conv.M0.T, np.eye(3), atol=1e-12)
@@ -376,7 +414,7 @@ def test_typed_tilted_matrix_is_made_orthonormal() -> None:
 
 def test_axes_at_zero_marks_tilted_axis() -> None:
     # Arrange
-    conv = MountConventions(sample_to_instrument=TILTED)
+    conv = MountConventions(mount_from="matrix", sample_to_instrument=TILTED)
 
     # Act
     up = conv.axes_at_zero().up

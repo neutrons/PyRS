@@ -131,8 +131,7 @@ class Grid:
 DEFAULT_GRID = Grid()
 
 
-def solid_angle_weights(chi: FloatArray, *, chi_step: float, phi_step: float,
-                        ring_steps: FloatArray | None = None) -> FloatArray:  # fmt: skip
+def solid_angle_weights(chi: FloatArray, *, chi_step: float, phi_step: float, ring_steps: FloatArray) -> FloatArray:
     """
     Solid-angle weight of each grid point: cos chi, half at chi 0, and the chi 90 cap shared by its points.
 
@@ -141,14 +140,13 @@ def solid_angle_weights(chi: FloatArray, *, chi_step: float, phi_step: float,
         chi_step: Ring step (deg). Points within chi_step / 2 of chi 90 share the polar cap.
         phi_step: Phi step (deg).
         ring_steps: The phi step of each point's ring, which scales a point whose ring is stepped more coarsely than
-            ``phi_step``. None is the uniform grid (default).
+            ``phi_step``. On the uniform grid every entry is ``phi_step`` (:meth:`Grid.weights` fills it).
 
     Returns:
         Weights in units of a chi_step x phi_step cell.
     """
     w = np.cos(np.radians(chi)) * np.where(np.abs(chi) < 0.05, 0.5, 1.0)
-    if ring_steps is not None:
-        w = w * np.asarray(ring_steps, float) / phi_step
+    w = w * np.asarray(ring_steps, float) / phi_step
     cap = chi > 90 - chi_step / 2 - 1e-6
     w[cap] = (
         2 * np.pi * (1 - np.cos(np.radians(chi_step / 2))) / (np.radians(phi_step) * np.radians(chi_step))

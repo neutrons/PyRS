@@ -38,6 +38,12 @@ from .types import FloatArray
 
 PhiSense = Literal["clockwise_from_above", "counterclockwise_from_above"]
 IncidentFrom = Literal["+vy", "-vy"]
+#: how the sample-to-instrument matrix M0 is given: from ``up_axis`` and ``q_axis``, or as a full matrix
+MountFrom = Literal["axes", "matrix"]
+#: the 3 x 3 identity, 9 values row by row (the default mount matrix)
+IDENTITY9: tuple[float, ...] = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+DEFAULT_UP_AXIS: SampleAxis = "+vx"
+DEFAULT_Q_AXIS: SampleAxis = "+vz"
 
 
 class AxesAtZero(NamedTuple):
@@ -63,8 +69,8 @@ class MountConventions:
     At chi 0, phi 0 the cradle axes are e_x (up, the phi axis), e_y (horizontal, across the beams) and e_z (Q at
     omega = theta). phi turns about e_x, chi about e_y, and chi 90 puts the phi axis along Q. By default +vx is
     up, +vy along e_y and +vz along Q. ``up_axis`` and ``q_axis`` mount the sample another way, e.g. a cylinder
-    turned about its long axis vz by phi: up_axis "+vz". A full ``sample_to_instrument`` matrix replaces both for a
-    tilted mount.
+    turned about its long axis vz by phi: up_axis "+vz". For a tilted mount, ``mount_from="matrix"`` gives the full
+    ``sample_to_instrument`` matrix instead.
 
     Attributes:
         phi_sense: Sense of +phi seen from above (check with the top camera): "clockwise_from_above" (default)
@@ -76,15 +82,17 @@ class MountConventions:
         chi_offset_deg: Cradle chi = logged chi + chi_offset_deg, for a goniometer whose chi zero is not the cradle
             one (deg, default: 0).
         eta_up_sign: Sense of eta for eta-sliced runs, +1 or -1 (default: +1).
-        up_axis: Sample axis along the phi axis (up) at chi 0 (default: "+vx").
+        up_axis: Sample axis along the phi axis (up) at chi 0 (default: "+vx"). Used when mount_from is "axes".
         q_axis: Sample axis along Q (e_z) at chi 0, phi 0, at right angles to up_axis (default: "+vz"). The third
-            axis (along e_y) follows from the right-hand rule.
-        sample_to_instrument: The 3 x 3 sample-to-instrument matrix M0, 9 values row by row, or None to build M0
-            from up_axis and q_axis (default: None).
+            axis (along e_y) follows from the right-hand rule. Used when mount_from is "axes".
+        mount_from: "axes" builds M0 from up_axis and q_axis (default). "matrix" uses sample_to_instrument.
+        sample_to_instrument: The 3 x 3 sample-to-instrument matrix M0, 9 values row by row. Used when mount_from
+            is "matrix" (default: the identity).
 
     Raises:
-        ValueError: If a value is not one of its allowed options, up_axis and q_axis are not at right angles, or
-            sample_to_instrument is not a rotation.
+        ValueError: If a value is not one of its allowed options, up_axis and q_axis are not at right angles,
+            sample_to_instrument is not a rotation, or an input the mount_from mode does not use is set (a matrix
+            other than the identity with "axes", or up_axis or q_axis other than the default with "matrix").
 
     Example:
         >>> MountConventions(up_axis="+vz", q_axis="+vx").axes_at_zero()
@@ -97,14 +105,16 @@ class MountConventions:
     incident_from: IncidentFrom = "-vy"
     chi_offset_deg: float = 0.0
     eta_up_sign: float = 1.0
-    up_axis: SampleAxis = "+vx"
-    q_axis: SampleAxis = "+vz"
-    sample_to_instrument: tuple[float, ...] | None = None
+    up_axis: SampleAxis = DEFAULT_UP_AXIS
+    q_axis: SampleAxis = DEFAULT_Q_AXIS
+    mount_from: MountFrom = "axes"
+    sample_to_instrument: tuple[float, ...] = IDENTITY9
 
     def __post_init__(self) -> None:
-        """Check every value and that the mount is a rotation (raises ValueError)."""
+        """Check every value, that the mount is a rotation, and that no unused mount input is set (ValueError)."""
         allowed = {"phi_sense": typing.get_args(PhiSense), "incident_from": typing.get_args(IncidentFrom),
-                   "up_axis": typing.get_args(SampleAxis), "q_axis": typing.get_args(SampleAxis)}  # fmt: skip
+                   "up_axis": typing.get_args(SampleAxis), "q_axis": typing.get_args(SampleAxis),
+                   "mount_from": typing.get_args(MountFrom)}  # fmt: skip
         for name, values in allowed.items():
             if getattr(self, name) not in values:
                 raise ValueError(f"{name} must be one of {', '.join(values)}, not {getattr(self, name)!r}")
@@ -118,13 +128,23 @@ class MountConventions:
         if abs(float(axis_vector(self.up_axis) @ axis_vector(self.q_axis))) > 0.5:
             raise ValueError(f"the up axis ({self.up_axis}) and the axis along Q ({self.q_axis}) must be different "
                              "sample axes (at right angles)")  # fmt: skip
-        if self.sample_to_instrument is not None:
-            check_rotation(np.reshape(self.sample_to_instrument, (3, 3)))
+        if np.size(self.sample_to_instrument) != 9:
+            raise ValueError(f"sample_to_instrument needs 9 values (row by row), got {self.sample_to_instrument!r}")
+        check_rotation(np.reshape(self.sample_to_instrument, (3, 3)))
+        if self.mount_from == "axes" and tuple(self.sample_to_instrument) != IDENTITY9:
+            raise ValueError("sample_to_instrument is set but mount_from is 'axes', so it would be ignored: "
+                             "pass mount_from='matrix'")  # fmt: skip
+        if self.mount_from == "matrix" and (self.up_axis, self.q_axis) != (DEFAULT_UP_AXIS, DEFAULT_Q_AXIS):
+            raise ValueError(f"up_axis {self.up_axis} and q_axis {self.q_axis} are set but mount_from is 'matrix', "
+                             "so they would be ignored: put the axes in the matrix")  # fmt: skip
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "MountConventions":
         """
         Build from a ``conventions`` dict (the reference script's config block).
+
+        A block written before ``mount_from`` existed still loads: a ``sample_to_instrument`` matrix without
+        ``mount_from`` means "matrix", and ``sample_to_instrument: null`` means "axes".
 
         Args:
             d: Field name -> value. Keys starting with ``_`` are notes and are ignored. Missing keys take the
@@ -143,7 +163,15 @@ class MountConventions:
             hints = [f"{k} (did you mean {m[0]}?)" if (m := difflib.get_close_matches(k, names, 1)) else k
                      for k in unknown]  # fmt: skip
             raise ValueError(f"unknown mount convention key: {', '.join(hints)}")
-        return cls(**{k: v for k, v in d.items() if k in names})
+        given = {k: v for k, v in d.items() if k in names}
+        if "sample_to_instrument" in given and "mount_from" not in given:  # a block from before mount_from
+            if given["sample_to_instrument"] is None:
+                del given["sample_to_instrument"]
+            else:
+                given["mount_from"] = "matrix"
+        if "sample_to_instrument" in given:  # JSON gives a list; the field is a tuple (the class is hashable)
+            given["sample_to_instrument"] = tuple(given["sample_to_instrument"])
+        return cls(**given)
 
     @property
     def s_phi(self) -> float:
@@ -166,10 +194,10 @@ class MountConventions:
         Sample-to-instrument (cradle) rotation at chi 0, phi 0: instrument vector = M0 @ sample vector.
 
         Rows are e_x (up, phi axis), e_y (across) and e_z (Q) in sample coordinates. Identity for the default mount.
-        A given ``sample_to_instrument`` matrix is used as it is (made exactly orthonormal), otherwise it is built from
-        ``up_axis`` and ``q_axis``. ``vx_up`` = False is applied on top.
+        With ``mount_from`` "matrix" the ``sample_to_instrument`` matrix is used as it is (made exactly orthonormal).
+        With "axes" it is built from ``up_axis`` and ``q_axis``. ``vx_up`` = False is applied on top.
         """
-        if self.sample_to_instrument is not None:
+        if self.mount_from == "matrix":
             m = nearest_rotation(np.reshape(self.sample_to_instrument, (3, 3)))
         else:
             u, w = axis_vector(self.up_axis), axis_vector(self.q_axis)
