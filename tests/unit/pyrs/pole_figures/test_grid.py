@@ -47,7 +47,7 @@ def test_solid_angle_weights_cover_hemisphere() -> None:
     chi, _ = Grid(10, 5).points()
 
     # Act
-    w = solid_angle_weights(chi, chi_step=10, phi_step=5)
+    w = solid_angle_weights(chi, chi_step=10, phi_step=5, ring_steps=np.full_like(chi, 5.0))
 
     # Assert
     # the weights integrate to the hemisphere, 2 pi, in units of the cell size
@@ -144,7 +144,7 @@ def test_grid_weights_equal_solid_angle_weights() -> None:
     w = pf.weights(chi)
 
     # Assert
-    np.testing.assert_allclose(w, solid_angle_weights(chi, chi_step=10, phi_step=5))
+    np.testing.assert_allclose(w, solid_angle_weights(chi, chi_step=10, phi_step=5, ring_steps=np.full_like(chi, 5.0)))
 
 
 def test_equal_spacing_describe() -> None:
