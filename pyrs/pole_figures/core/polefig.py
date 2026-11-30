@@ -40,6 +40,10 @@ from .runs import RunData
 from .stl_mesh import SampleMesh
 from .types import BoolArray, FloatArray, Progress, no_progress, part_progress
 
+#: chi and phi are rounded to this many decimals (0.01 deg), as the reference script. Approved parameter (PyRS
+#: docs/ground_truths.md).
+ANGLE_DECIMALS = 2
+
 
 @dataclass(kw_only=True)
 class PolePeak:
@@ -178,8 +182,9 @@ def cradle_angles(run: RunData, conv: MountConventions) -> tuple[FloatArray, Flo
     Returns:
         Cradle chi and phi (wrapped to 0 to 360), both rounded to 0.01 deg.
     """
-    chi = np.round(np.asarray(conv.cradle_chi(run.chi), float), 2) if conv.chi_offset_deg else np.round(run.chi, 2)
-    phi = np.round(np.mod(run.phi, 360), 2)
+    chi = (np.round(np.asarray(conv.cradle_chi(run.chi), float), ANGLE_DECIMALS) if conv.chi_offset_deg
+           else np.round(run.chi, ANGLE_DECIMALS))  # fmt: skip
+    phi = np.round(np.mod(run.phi, 360), ANGLE_DECIMALS)
     return chi.astype(float), phi.astype(float)
 
 

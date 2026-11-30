@@ -41,6 +41,9 @@ from .neutron_xs import AVOGADRO, DATA_PACKAGE, atomic_fractions, atomic_mass, m
 from .reflections import Reflection, ScatteringSite, bragg_two_theta, hkl_search_limit, reflection_families
 
 AVERAGE = "avg"  # site element meaning "the composition-weighted average atom" (alloys on one site)
+#: a CIF whose cell contents give a density outside this range (g/cm3) is flagged (a warning, the phase is still
+#: used). Approved parameter (PyRS docs/ground_truths.md).
+DENSITY_RANGE_G_CM3 = (0.5, 25.0)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -210,9 +213,10 @@ class Phase:
         if not total > 0:
             raise ValueError(f"{path}: the atom occupancies in the CIF are all zero, so it has no composition")
         density = total / AVOGADRO / (c.volume * 1e-24)
-        if not 0.5 <= density <= 25.0:
-            warnings.warn(f"{path}: the cell contents give a density of {density:.3g} g/cm3, outside 0.5 to 25. "
-                          "Check the cell and the occupancies.", stacklevel=2)  # fmt: skip
+        lo, hi = DENSITY_RANGE_G_CM3
+        if not lo <= density <= hi:
+            warnings.warn(f"{path}: the cell contents give a density of {density:.3g} g/cm3, outside {lo:g} to "
+                          f"{hi:g}. Check the cell and the occupancies.", stacklevel=2)  # fmt: skip
         name = st.name or Path(path).stem
         return cls(
             name=name,

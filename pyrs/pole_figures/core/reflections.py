@@ -22,6 +22,9 @@ import numpy as np
 #: the hkl search runs over -n..n in h, k and l with n = max(a, b, c) / d_min + 1. Above this n the search (n^3
 #: Python iterations) takes minutes, so it is refused: lower two_theta_max or check the cell.
 MAX_HKL_INDEX = 60
+#: a reflection is extinct when |F|^2 < EXTINCTION_REL * (sum of |b| over the cell)^2 (special positions cancel F).
+#: Approved parameter (PyRS docs/ground_truths.md).
+EXTINCTION_REL = 1e-6
 #: (coherent scattering length b (fm), occupancy, fractional positions of the site in the cell) of one site
 ScatteringSite = tuple[complex, float, list[list[float]]]
 
@@ -153,7 +156,7 @@ def reflection_families(*, name: str, cell: gemmi.UnitCell, ops: gemmi.GroupOps,
                 hv = np.array(hkl, float)
                 F = sum(b * occ * np.exp(2j * np.pi * (np.asarray(ps) @ hv)).sum() for b, occ, ps in sites)
                 f2 = float(abs(F) ** 2)
-                if f2 < 1e-6 * b_sum**2:
+                if f2 < EXTINCTION_REL * b_sum**2:
                     continue
                 v = min(eq, key=lambda v: (sum(i < 0 for i in v), -v[0], -v[1], -v[2]))
                 rep = (v[0], v[1], v[2])

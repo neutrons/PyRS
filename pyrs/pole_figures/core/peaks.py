@@ -31,8 +31,22 @@ from scipy.optimize import curve_fit
 from .runs import RunData
 from .types import FloatArray
 
+# Approved empirical parameters (PyRS docs/ground_truths.md, "Path-length-corrected pole figures"), all in deg unless
+# stated. They are the reference script's values.
 CENTRAL_HALF_WIDTH_DEG = 5.0  # only peaks this close to the arm 2theta are used (edge pixels see another volume)
 WINDOW_FWHM = 1.5  # integration half-window in FWHM of the summed peak
+EDGE_MARGIN_DEG = 0.5  # a reflection is on the detector when at least this far inside its 2theta range
+SEARCH_HALF_WIDTH_DEG = 1.0  # find_peak starts from the highest bin within this of the expected 2theta
+CENTROID_HALF_WIDTH_DEG = 1.2  # find_peak: centroid and FWHM within this of the start, background from here out
+FIND_BACKGROUND_OUTER_DEG = 3.0  # find_peak: outer edge of the background band
+BACKGROUND_GAP_DEG = 0.3  # integrate and fit_peak: the background band starts this far outside the window
+BACKGROUND_OUTER_DEG = 2.5  # integrate: the background band ends this far outside the window
+FIT_MARGIN_DEG = 2.5  # fit_peak: the fit range extends this far outside the window
+FIT_CENTER_SHIFT_DEG = 1.0  # fit_peak: the fitted center stays within this of the summed peak's center
+FIT_FWHM_RANGE = (0.3, 3.0)  # fit_peak: the fitted FWHM stays within these multiples of the summed peak's FWHM
+FIT_ETA_START = 0.5  # fit_peak: starting Lorentzian fraction (bounded to 0 to 1)
+FIT_MAX_EVALUATIONS = 20_000  # fit_peak: curve_fit's limit on function calls; a fit that hits it is a failed fit
+# Flags only (the values are still used)
 WEAK_PEAK_SIGMA = 5.0  # a summed peak below this net/sigma is flagged as weak (it is still used)
 MIN_FWHM_BINS = 2  # a summed-peak FWHM narrower than this many bins is flagged
 Method = Literal["window", "fit"]
@@ -57,7 +71,9 @@ class PeakCandidate:
 def peak_list(x: FloatArray, *, arm: float, candidates: Iterable[tuple[str, float]],
               central_hw: float = CENTRAL_HALF_WIDTH_DEG) -> list[PeakCandidate]:  # fmt: skip
     """
-    Reflections whose expected 2theta is on the detector (0.5 deg inside its edges), flagged central or not.
+    Reflections whose expected 2theta is on the detector, flagged central or not.
+
+    On the detector means at least ``EDGE_MARGIN_DEG`` (0.5 deg) inside the spectrum's 2theta range.
 
     Args:
         x: 2theta of the spectrum bins (deg).
@@ -70,7 +86,7 @@ def peak_list(x: FloatArray, *, arm: float, candidates: Iterable[tuple[str, floa
     """
     out = []
     for hkl, tt in candidates:
-        if np.isfinite(tt) and x.min() + 0.5 < tt < x.max() - 0.5:
+        if np.isfinite(tt) and x.min() + EDGE_MARGIN_DEG < tt < x.max() - EDGE_MARGIN_DEG:
             out.append(PeakCandidate(hkl, float(tt), abs(tt - arm) <= central_hw))
     return out
 
@@ -79,8 +95,9 @@ def find_peak(x: FloatArray, ysum: FloatArray, guess: float) -> tuple[float, flo
     """
     Center and FWHM of the summed peak near ``guess``.
 
-    The highest bin within 1 deg of the guess starts the search. A straight background fitted 1.2 to 3 deg from it
-    is subtracted. The center is the centroid of the positive net counts within 1.2 deg, and the FWHM is the span of
+    The highest bin within ``SEARCH_HALF_WIDTH_DEG`` (1 deg) of the guess starts the search. A straight background
+    fitted from ``CENTROID_HALF_WIDTH_DEG`` to ``FIND_BACKGROUND_OUTER_DEG`` (1.2 to 3 deg) from it is subtracted. The
+    center is the centroid of the positive net counts within ``CENTROID_HALF_WIDTH_DEG``, and the FWHM is the span of
     the bins above half the net maximum.
 
     Args:
@@ -94,11 +111,11 @@ def find_peak(x: FloatArray, ysum: FloatArray, guess: float) -> tuple[float, flo
     Raises:
         ValueError: If there are no net counts above the background near the guess.
     """
-    near = np.abs(x - guess) < 1.0
+    near = np.abs(x - guess) < SEARCH_HALF_WIDTH_DEG
     c0 = x[near][np.argmax(ysum[near])]
-    bgm = (np.abs(x - c0) > 1.2) & (np.abs(x - c0) < 3.0)
+    bgm = (np.abs(x - c0) > CENTROID_HALF_WIDTH_DEG) & (np.abs(x - c0) < FIND_BACKGROUND_OUTER_DEG)
     net = ysum - np.polyval(np.polyfit(x[bgm], ysum[bgm], 1), x)
-    near = np.abs(x - c0) < 1.2
+    near = np.abs(x - c0) < CENTROID_HALF_WIDTH_DEG
     w = np.clip(net[near], 0, None)
     if not w.sum() > 0:
         raise ValueError(f"no peak above the background near 2theta {guess:.2f} deg")
@@ -111,8 +128,9 @@ def integrate(x: FloatArray, y: FloatArray, *, center: float, half_width: float)
     """
     Net counts in a 2theta window above a straight background, and its sigma.
 
-    The background line is fitted to the bins from half_width + 0.3 to half_width + 2.5 deg on both sides. The sigma
-    holds the Poisson error of the net counts and of the background under the window.
+    The background line is fitted to the bins from half_width + ``BACKGROUND_GAP_DEG`` to half_width +
+    ``BACKGROUND_OUTER_DEG`` (0.3 and 2.5 deg) on both sides. The sigma holds the Poisson error of the net counts and
+    of the background under the window.
 
     Args:
         x: 2theta of the bins (deg).
@@ -124,7 +142,7 @@ def integrate(x: FloatArray, y: FloatArray, *, center: float, half_width: float)
         The net counts and their sigma (counts).
     """
     c, half = center, half_width
-    bgm = (np.abs(x - c) > half + 0.3) & (np.abs(x - c) < half + 2.5)
+    bgm = (np.abs(x - c) > half + BACKGROUND_GAP_DEG) & (np.abs(x - c) < half + BACKGROUND_OUTER_DEG)
     s = np.abs(x - c) <= half
     coef = np.polyfit(x[bgm], y[bgm], 1)
     bg = np.polyval(coef, x[s]).sum()
@@ -143,8 +161,10 @@ def fit_peak(x: FloatArray, y: FloatArray, *, center: float, fwhm: float, half_w
     """
     Peak area from a pseudo-Voigt plus linear background fit, with Poisson weights.
 
-    The fit range is ``|x - center| < half_width + 2.5`` deg. The center is bounded to center +- 1 deg, the FWHM to
-    0.3 to 3 times ``fwhm`` and the Lorentzian fraction to 0 to 1.
+    The fit range is ``|x - center| < half_width + FIT_MARGIN_DEG`` (2.5 deg). The center is bounded to center +-
+    ``FIT_CENTER_SHIFT_DEG`` (1 deg), the FWHM to ``FIT_FWHM_RANGE`` (0.3 to 3) times ``fwhm`` and the Lorentzian
+    fraction to 0 to 1, starting at ``FIT_ETA_START`` (0.5). A fit that needs more than ``FIT_MAX_EVALUATIONS``
+    calls has failed.
 
     Args:
         x: 2theta of the bins (deg).
@@ -157,24 +177,25 @@ def fit_peak(x: FloatArray, y: FloatArray, *, center: float, fwhm: float, half_w
         The area and its sigma in counts (area over the bin width), or (nan, nan) when the fit fails.
     """
     c, fw, half = center, fwhm, half_width
-    s = np.abs(x - c) < half + 2.5
+    s = np.abs(x - c) < half + FIT_MARGIN_DEG
     t, v = x[s], y[s]
     ok = np.isfinite(v)
     t, v = t[ok], v[ok]
     bw = float(np.median(np.diff(t)))
-    edge = np.abs(t - c) > half + 0.3
+    edge = np.abs(t - c) > half + BACKGROUND_GAP_DEG
     b0 = float(np.median(v[edge])) if edge.any() else float(np.min(v))
     a0 = max(float((v[~edge] - b0).sum()) * bw, 1.0)
-    p0 = [a0, c, fw, 0.5, b0, 0.0]
-    lb = [-np.inf, c - 1.0, 0.3 * fw, 0.0, -np.inf, -np.inf]
-    ub = [np.inf, c + 1.0, 3.0 * fw, 1.0, np.inf, np.inf]
+    fw_lo, fw_hi = FIT_FWHM_RANGE
+    p0 = [a0, c, fw, FIT_ETA_START, b0, 0.0]
+    lb = [-np.inf, c - FIT_CENTER_SHIFT_DEG, fw_lo * fw, 0.0, -np.inf, -np.inf]
+    ub = [np.inf, c + FIT_CENTER_SHIFT_DEG, fw_hi * fw, 1.0, np.inf, np.inf]
     try:
 
         def model(tt: FloatArray, a: float, x0: float, f: float, eta: float, b0_: float, b1: float) -> FloatArray:
             return _pv(tt, a, x0, f, eta, b0_, b1, c)
 
         p, cov = curve_fit(model, t, v, p0=p0, sigma=np.sqrt(np.maximum(v, 1.0)), absolute_sigma=False,
-                           bounds=(lb, ub), maxfev=20000)  # fmt: skip
+                           bounds=(lb, ub), maxfev=FIT_MAX_EVALUATIONS)  # fmt: skip
         return float(p[0] / bw), float(np.sqrt(cov[0, 0]) / bw)
     except (RuntimeError, ValueError, np.linalg.LinAlgError):  # the fit did not converge: NaN, so the point is ignored
         return np.nan, np.nan
