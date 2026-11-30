@@ -7,9 +7,8 @@ import pytest
 from pytestqt.qtbot import QtBot
 from qtpy.QtWidgets import QComboBox, QDoubleSpinBox
 
-from pyrs.pole_figures.core.geometry import MountConventions
+from pyrs.pole_figures.core.geometry import IDENTITY9, MountConventions
 from pyrs.interface.pole_figures.models.sample import SampleModel
-from pyrs.interface.pole_figures.mount_matrix import IDENTITY9
 from pyrs.interface.pole_figures.presenters.sample import SamplePresenter
 from pyrs.interface.pole_figures.tabs.sample_tab import SampleTab
 from tests.util.pole_figures_helpers import STL_DIR
@@ -75,7 +74,9 @@ def test_form_edits_update_model(presenter: SamplePresenter, qtbot: QtBot) -> No
 
     # Assert
     assert presenter.model.gauge_vx == pytest.approx(29.4)
-    assert presenter.model.conventions() == MountConventions(incident_from="-vy", sample_to_instrument=IDENTITY9)
+    assert presenter.model.conventions() == MountConventions(
+        incident_from="-vy", mount_from="matrix", sample_to_instrument=IDENTITY9
+    )
     assert np.array_equal(presenter.model.conventions().M0, np.eye(3))  # identity = PF's mount
     assert presenter.model.preview_chi == 40
     qtbot.waitUntil(lambda: "chi 40" in presenter.view.canvas.figure.axes[1].get_title(loc="left"), timeout=3000)
