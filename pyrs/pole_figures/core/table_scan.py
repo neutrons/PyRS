@@ -28,6 +28,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from .correction import ignored_mask
 from .prediction import Plane, PlanePrediction
 
 
@@ -169,7 +170,7 @@ def plan_scan(q: PlanePrediction, *, cutoff: float, base_s: float, serpentine: b
         raise ValueError(f"the count time at correction 1 must be positive, got {base_s!r} s")
     if not max_s >= 1:
         raise ValueError(f"the cap on the count time must be at least 1 s, got {max_s!r} s")
-    keep = np.isfinite(q.correction) & (q.correction <= cutoff)
+    keep = ~ignored_mask(q.correction, cutoff=cutoff)
     idx = np.flatnonzero(keep)
     order = idx[measurement_order(q.chi[idx], q.phi[idx], serpentine=serpentine)]
     conv = q.mount.conv

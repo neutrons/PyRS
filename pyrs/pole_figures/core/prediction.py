@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import numpy.typing as npt
 
-from .correction import DEFAULT_CUTOFF, Beams, GaugeCorrections, gauge_corrections
+from .correction import DEFAULT_CUTOFF, Beams, GaugeCorrections, gauge_corrections, ignored_mask
 from .gauge import PREDICTION_MC_POINTS
 from .geometry import Mount, MountConventions
 from .grid import DEFAULT_GRID, Grid
@@ -89,7 +89,7 @@ class PlanePrediction:
         phi: Phi per point (deg).
         gauge: Gauge Monte Carlo per point: F, F(0, 0), sample volume, mean path (NaN where the gauge misses the
             sample), vy centroid and spread, correction F(0, 0) / F (inf where F is 0).
-        ignored: correction > cutoff.
+        ignored: Points to ignore, from :func:`~.correction.ignored_mask` with the prediction's cutoff.
         sphere_fraction_ignored: Solid-angle-weighted fraction of the grid that is ignored.
         phi_chosen: True where phi was free (phi axis along Q) and set to the phi with the shortest path.
         phi_sweeps: For those points: index -> (phi values tried, mean path at each), for reporting.
@@ -265,7 +265,7 @@ def predict_plane(
         else:  # the gauge misses the sample at every phi: keep the given phi
             rows[i] = first + len(trial)
     q = g.take(rows)
-    ign = q.correction > cutoff
+    ign = ignored_mask(q.correction, cutoff=cutoff)
     frac = float((weights * ign).sum() / weights.sum())
     return PlanePrediction(plane=plane, mount=m, chi=chi, phi=phi, gauge=q, ignored=ign, sphere_fraction_ignored=frac,
                            phi_chosen=chosen, phi_sweeps=sweeps)  # fmt: skip

@@ -31,7 +31,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 import numpy.typing as npt
 
-from .correction import DEFAULT_CUTOFF, Beams, GaugeCorrections, gauge_corrections
+from .correction import DEFAULT_CUTOFF, Beams, GaugeCorrections, gauge_corrections, ignored_mask
 from .gauge import DEFAULT_MC_POINTS
 from .geometry import Mount, MountConventions
 from .parallel import Workers
@@ -142,7 +142,7 @@ class PolePeak:
     @property
     def ignored(self) -> BoolArray:
         """Points whose correction is above the cutoff (or infinite), or whose rate is not finite (a failed fit)."""
-        return np.asarray(~(self.correction <= self.cutoff) | ~np.isfinite(self.rate), bool)
+        return ignored_mask(self.correction, cutoff=self.cutoff) | ~np.isfinite(self.rate)
 
     @property
     def corrected(self) -> FloatArray:
