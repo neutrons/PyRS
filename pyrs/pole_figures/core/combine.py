@@ -36,7 +36,7 @@ OMEGA_TOL_DEG = 0.01
 
 
 def _kept_corrected(r: PolePeak) -> np.ndarray:
-    return np.where(r.ignored | ~np.isfinite(r.correction), np.nan, r.rate * r.correction)
+    return np.where(r.ignored, np.nan, r.rate * r.correction)
 
 
 def combine(parts: Sequence[PolePeak], *, scale: Scale = "none", reference: str) -> PolePeak:

@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from pyrs.pole_figures.core.correction import Beams, GaugeCorrections, check_reference, gauge_corrections
+from pyrs.pole_figures.core.correction import Beams, GaugeCorrections, check_reference, gauge_corrections, ignored_mask
 from pyrs.pole_figures.core.gauge import gauge_points
 from pyrs.pole_figures.core.geometry import Mount, MountConventions
 from pyrs.pole_figures.core.stl_mesh import SampleMesh
@@ -55,6 +55,22 @@ def test_check_reference_empty_gauge_raises(f_ref: float) -> None:
     # Act / Assert
     with pytest.raises(ValueError, match=r"gauge volume at \(1, 2, 3\) mm holds no sample"):
         check_reference(f_ref, center)
+
+
+@pytest.mark.parametrize(
+    ("correction", "expected"),
+    [(1.0, False), (3.0, False), (3.0001, True), (float("inf"), True), (float("nan"), True)],
+)
+def test_ignored_mask_cutoff_inf_and_nan(correction: float, expected: bool) -> None:
+    # Arrange
+    values = np.array([correction])
+
+    # Act
+    mask = ignored_mask(values, cutoff=3.0)
+
+    # Assert
+    assert mask.dtype == bool
+    assert mask.tolist() == [expected]
 
 
 def test_gauge_corrections_take_keeps_reference() -> None:

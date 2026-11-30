@@ -3,7 +3,7 @@ The path-length correction step shared by predictions and measured runs: the gau
 
 The gauge points are drawn once for the mount and beams (``gauge.gauge_points``). F is computed at every cradle chi,
 phi and at chi 0, phi 0, the orientation every correction is relative to. The correction is F(0, 0) / F, inf where F
-is 0 (the gauge misses the sample). Points whose correction is above the cutoff are ignored by the callers.
+is 0 (the gauge misses the sample). :func:`ignored_mask` flags the points the callers ignore.
 
 Typical workflow:
 
@@ -30,7 +30,7 @@ from .gauge import gauge_points, intensity_factor
 from .geometry import Mount
 from .parallel import Workers, intensity_factors
 from .stl_mesh import SampleMesh
-from .types import CountProgress, FloatArray
+from .types import BoolArray, CountProgress, FloatArray
 
 DEFAULT_CUTOFF = 3.0  # points with a correction above this are ignored, as the reference script
 
@@ -78,6 +78,26 @@ def check_reference(f_ref: float, center: npt.ArrayLike) -> None:
         c = ", ".join(f"{float(x):g}" for x in np.asarray(center, float).ravel())
         raise ValueError(f"the gauge volume at ({c}) mm holds no sample at chi 0, phi 0 (F(0,0) = {f_ref}). "
                          "Move the gauge center inside the sample.")  # fmt: skip
+
+
+def ignored_mask(correction: npt.ArrayLike, *, cutoff: float) -> BoolArray:
+    """
+    Flag the points to ignore: correction above the cutoff, infinite (the gauge misses the sample) or NaN.
+
+    Every caller that drops, hatches or counts ignored points uses this one rule.
+
+    Args:
+        correction: Correction F(0, 0) / F per point.
+        cutoff: Points with a correction above this are ignored.
+
+    Returns:
+        True where the point is ignored.
+
+    Example:
+        >>> ignored_mask([1.0, 3.0, 3.5, np.inf, np.nan], cutoff=3.0)
+        array([False, False,  True,  True,  True])
+    """
+    return np.asarray(~(np.asarray(correction, float) <= cutoff), bool)
 
 
 @dataclass(frozen=True, kw_only=True)
