@@ -19,12 +19,12 @@ from pathlib import Path
 from pydantic import ValidationError
 from qtpy.QtCore import QObject, QTimer, Signal  # type: ignore[attr-defined]
 
-from pyrs.pole_figures.core.geometry import Mount, MountConventions
+from pyrs.pole_figures.core.geometry import IDENTITY9, Mount, MountConventions
 from pyrs.pole_figures.core.rotation import check_rotation, nearest_rotation
 from pyrs.pole_figures.core.stl_mesh import SampleMesh
 from pyrs.pole_figures.plots.mount import draw_mount
 from ..models.sample import SampleModel
-from ..mount_matrix import IDENTITY9, rotate_mount
+from ..mount_matrix import rotate_mount
 from ..tabs.sample_tab import SampleTab
 
 
@@ -168,7 +168,7 @@ class SamplePresenter(QObject):
         self.changed.emit()
 
     def _show_mount_note(self) -> None:
-        ax = MountConventions(sample_to_instrument=self.model.mount_matrix).axes_at_zero()
+        ax = MountConventions(mount_from="matrix", sample_to_instrument=self.model.mount_matrix).axes_at_zero()
         self.view.matrix_note.setText(f"At chi 0, phi 0: {ax.up} up along the phi axis, {ax.across} along the "
                                       f"chi axis, {ax.q} along Q ('~' = tilted, nearest axis).")  # fmt: skip
 
