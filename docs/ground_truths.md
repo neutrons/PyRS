@@ -3410,30 +3410,32 @@ puts it along Q at χ = 90°. See DD-37 for what this means for the texture wind
 
 **Empirical parameters, approved by the owner (2026-11-25).** Each is a named constant or a function
 argument with a default, and the user can change the ones that matter. They come from the reference script
-unless marked new.
+unless marked new. The last column names each one in `pyrs.pole_figures.core` as module.name.
 
-| Parameter | Value | Effect |
-|---|---|---|
-| Correction cutoff | 3.0 | points with a larger correction are ignored |
-| Central half width | ±5° of the arm 2θ | which peaks are used |
-| Integration window | ±1.5 FWHM | net counts above a straight background |
-| Edge margin | peak at least 0.5° inside the detector | which peaks are used |
-| `find_peak` | search ±1.0°, background 1.2–3.0°, centroid ±1.2° | peak position and FWHM |
-| Background band | half width + 0.3° to + 2.5° | background level |
-| Pseudo-Voigt fit (`method="fit"`) | span half + 2.5°, center ±1°, FWHM 0.3–3×, η 0–1 | fitted rate |
-| Live sub-run | last sub-run of 1000 s or more dropped | sub-runs used |
-| Short sub-run | under 10 % of the median count time dropped | sub-runs used |
-| χ, φ rounding | 0.01° | ≤ 0.005° |
-| Monte Carlo | 40,000 points (runs), 20,000 (prediction), seed 3 | noise only |
-| Allowed 2θ (new) | 50–120° | reflections offered |
-| Extinct reflection (new) | \|F\|² < 1e-6 · Σ\|b\|² | reflection list |
-| Free φ at χ 90 (new, option, off) | φ axis within 0.1° of Q, ties within 1 %, lowest φ wins | planned φ |
-| Equal spacing (new, option, off) | ring step = divisor of 360 nearest φ_step / cos χ | grid |
-| Combine scale (option, default none) | median(reference) / median(run) | merged runs |
+| Parameter | Value | Effect | Name in code |
+|---|---|---|---|
+| Correction cutoff | 3.0 | points with a larger correction are ignored | `correction.DEFAULT_CUTOFF` |
+| Central half width | ±5° of the arm 2θ | which peaks are used | `peaks.CENTRAL_HALF_WIDTH_DEG` |
+| Integration window | ±1.5 FWHM | net counts above a straight background | `peaks.WINDOW_FWHM` |
+| Edge margin | peak at least 0.5° inside the detector | which peaks are used | `peaks.EDGE_MARGIN_DEG` |
+| `find_peak` | search ±1.0°, background 1.2–3.0°, centroid ±1.2° | peak position and FWHM | `peaks.SEARCH_HALF_WIDTH_DEG`, `peaks.FIND_BACKGROUND_OUTER_DEG`, `peaks.CENTROID_HALF_WIDTH_DEG` |
+| Background band | half width + 0.3° to + 2.5° | background level | `peaks.BACKGROUND_GAP_DEG`, `peaks.BACKGROUND_OUTER_DEG` |
+| Pseudo-Voigt fit (`method="fit"`) | span half + 2.5°, center ±1°, FWHM 0.3–3×, η 0–1 (start 0.5), at most 20,000 calls | fitted rate | `peaks.FIT_MARGIN_DEG`, `peaks.FIT_CENTER_SHIFT_DEG`, `peaks.FIT_FWHM_RANGE`, `peaks.FIT_ETA_START`, `peaks.FIT_MAX_EVALUATIONS` |
+| Live sub-run | last sub-run of 1000 s or more dropped | sub-runs used | `runs.LIVE_PLACEHOLDER_S` |
+| Short sub-run | under 10 % of the median count time dropped | sub-runs used | `runs.SHORT_FRACTION` |
+| χ, φ rounding | 0.01° | ≤ 0.005° | `polefig.ANGLE_DECIMALS` |
+| Monte Carlo | 40,000 points (runs), 20,000 (prediction), seed 3 | noise only | `gauge.DEFAULT_MC_POINTS`, `gauge.PREDICTION_MC_POINTS`, `gauge.MC_SEED` |
+| Allowed 2θ (new) | 50–120° | reflections offered | `hb2b.TWO_THETA_MIN`, `hb2b.TWO_THETA_MAX` |
+| Extinct reflection (new) | \|F\|² < 1e-6 · Σ\|b\|² | reflection list | `reflections.EXTINCTION_REL` |
+| Free φ at χ 90 (new, option, off) | φ axis within 0.1° of Q, ties within 1 %, lowest φ wins | planned φ | `prediction.FREE_PHI_TOL_DEG`, `prediction.TIE_REL` |
+| Equal spacing (new, option, off) | ring step = divisor of 360 nearest φ_step / cos χ | grid | `grid.Grid(equal_spacing=...)`, `grid.PHI_DIVISORS` |
+| Combine scale (option, default none) | median(reference) / median(run) | merged runs | `combine.combine(scale=...)` |
 
-Some checks only flag a run and do not change results. They flag a weak peak below net/σ = 5, an FWHM
-under 2 bins and overlapping peaks. They also flag a density outside 0.5–25 g/cm³, a mesh size outside
-1–1000 mm, and ω or the arm moving more than 0.01° during a run.
+Some checks only flag a run and do not change results. They flag a weak peak below net/σ = 5
+(`peaks.WEAK_PEAK_SIGMA`), an FWHM under 2 bins (`peaks.MIN_FWHM_BINS`) and peaks closer than 1.5 FWHM
+(`peaks.WINDOW_FWHM`). They also flag a density outside 0.5–25 g/cm³ (`phase.DENSITY_RANGE_G_CM3`) and a
+mesh size outside 1–1000 mm (`stl_mesh.MESH_SIZE_RANGE_MM`). A run is flagged when ω or the arm moves more
+than 0.01° during it (`runs.MOTOR_TOL_DEG`).
 
 Tests: unit in `tests/unit/pyrs/pole_figures/`, integration in `tests/integration/test_pole_figures_*.py`.
 A 13-sub-run subset of one reduced run (`tests/data/pole_figures/hb2b/`) runs in CI. The full-run tests skip

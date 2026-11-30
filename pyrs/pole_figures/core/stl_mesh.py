@@ -31,6 +31,9 @@ import numpy.typing as npt
 from .types import FloatArray
 
 GRID_FACTOR = 1.5  # grid cells per side = GRID_FACTOR * sqrt(triangles in the footprint); fastest over the fixtures
+#: an STL whose largest size is outside this range (mm) gets a units warning (the mesh is still used). Approved
+#: parameter (PyRS docs/ground_truths.md).
+MESH_SIZE_RANGE_MM = (1.0, 1000.0)
 
 
 def read_stl(path: str | Path) -> FloatArray:
@@ -345,7 +348,8 @@ class SampleMesh:
                 "The STL's triangles are not all wound the same way (some face inward), so inside tests and path "
                 "lengths can be wrong. Repair the normals in the CAD program."
             )
-        if self.size.max() < 1.0 or self.size.max() > 1000.0:
+        lo, hi = MESH_SIZE_RANGE_MM
+        if self.size.max() < lo or self.size.max() > hi:
             out.append(f"The STL is {self.size.max():g} across. Lengths are read as mm: check the units.")
         return out
 
