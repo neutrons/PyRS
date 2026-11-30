@@ -18,9 +18,8 @@ import numpy as np
 import numpy.typing as npt
 from pydantic import BaseModel, Field, model_validator
 
-from pyrs.pole_figures.core.geometry import MountConventions
+from pyrs.pole_figures.core.geometry import IDENTITY9, MountConventions
 from pyrs.pole_figures.core.rotation import check_rotation
-from ..mount_matrix import IDENTITY9
 
 GAUGE_FIELDS = ["gauge_vx", "gauge_vy", "gauge_vz"]
 MOUNT_FIELDS = ["incident_from", "phi_sense", "chi_tilts_up_axis_toward_Q", "chi_offset_deg"]  # stage conventions
@@ -107,6 +106,7 @@ class SampleModel(BaseModel):
         """The mount conventions as core :class:`MountConventions`."""
         return MountConventions(
             phi_sense=self.phi_sense,
+            mount_from="matrix",
             sample_to_instrument=self.mount_matrix,
             chi_tilts_up_axis_toward_Q=self.chi_tilts_up_axis_toward_Q,
             incident_from=self.incident_from,

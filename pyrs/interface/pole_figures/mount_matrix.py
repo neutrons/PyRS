@@ -1,8 +1,8 @@
 """
-Mount-matrix helpers for the Sample tab: the identity mount, the stage axes and turning the mount about one of them.
+Mount-matrix helpers for the Sample tab: the stage axes and turning the mount about one of them.
 
 Example:
-    >>> rotate_mount(IDENTITY9, 2, 90.0)
+    >>> rotate_mount((1, 0, 0, 0, 1, 0, 0, 0, 1), 2, 90.0)
     (0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0)
 """
 
@@ -13,7 +13,6 @@ from pyrs.pole_figures.core.rotation import nearest_rotation, rot
 
 #: stage (instrument) axes at chi 0, phi 0: e_x up along the phi axis, e_y across (the chi axis), e_z along Q
 STAGE_AXES: tuple[str, ...] = ("phi axis (up)", "chi axis (across)", "Q (omega = theta)")
-IDENTITY9: tuple[float, ...] = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
 
 
 def rotate_mount(m: npt.ArrayLike, stage_axis: int, deg: float) -> tuple[float, ...]:
@@ -32,7 +31,7 @@ def rotate_mount(m: npt.ArrayLike, stage_axis: int, deg: float) -> tuple[float, 
         The new M0 as 9 values, row by row.
 
     Example:
-        >>> rotate_mount(IDENTITY9, 2, 90.0)
+        >>> rotate_mount((1, 0, 0, 0, 1, 0, 0, 0, 1), 2, 90.0)
         (0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0)
     """
     m3 = np.reshape(np.asarray(m, float), (3, 3))
