@@ -128,6 +128,66 @@ def test_round_trip_keeps_nonzero_tth0(tmp_path):
     assert reread_error.two_theta_0 == pytest.approx(0.05)
 
 
+@pytest.mark.parametrize("wavelength", [0.0, -1.5, float("nan"), float("inf"), "abc", None])
+def test_read_unusable_wavelength_raises(tmp_path, wavelength):
+    """Regression (#1172): a Lambda that is not a positive finite number was read and applied as it stood"""
+    # Arrange
+    calibration_file = _write_calibration(tmp_path / "cal.json", TTH_0=0.0, error_TTH_0=0.01, Lambda=wavelength)
+
+    # Act / Assert
+    with pytest.raises(ValueError, match="unusable wavelength") as error:
+        calibration_file_io.read_calibration_json_file(calibration_file)
+    assert calibration_file in str(error.value)
+    assert repr(wavelength) in str(error.value)
+
+
+def test_read_missing_wavelength_raises(tmp_path):
+    """Regression (#1172): a calibration without Lambda was read with a wavelength of 0"""
+    # Arrange
+    calibration_file = _write_calibration(tmp_path / "cal.json", TTH_0=0.0, error_TTH_0=0.01)
+    calibration = json.loads(open(calibration_file).read())
+    del calibration["Lambda"]
+    del calibration["error_Lambda"]
+    open(calibration_file, "w").write(json.dumps(calibration))
+
+    # Act / Assert
+    with pytest.raises(ValueError, match="no wavelength") as error:
+        calibration_file_io.read_calibration_json_file(calibration_file)
+    assert calibration_file in str(error.value)
+
+
+def test_read_usable_wavelength_unchanged(tmp_path):
+    """A normal calibration reads with the wavelength and error it was written with"""
+    # Arrange
+    calibration_file = _write_calibration(tmp_path / "cal.json", TTH_0=0.0, error_TTH_0=0.01)
+
+    # Act
+    _, _, wavelength, wavelength_error, _ = calibration_file_io.read_calibration_json_file(calibration_file)
+
+    # Assert
+    assert wavelength == 1.54
+    assert wavelength_error == 1e-4
+
+
+def test_read_without_require_wavelength_reads_missing_as_zero(tmp_path):
+    """require_wavelength=False keeps the earlier reading: no Lambda is 0 with an error of -1"""
+    # Arrange
+    calibration_file = _write_calibration(tmp_path / "cal.json", TTH_0=0.0, error_TTH_0=0.01)
+    calibration = json.loads(open(calibration_file).read())
+    del calibration["Lambda"]
+    del calibration["error_Lambda"]
+    open(calibration_file, "w").write(json.dumps(calibration))
+
+    # Act
+    _, _, wavelength, wavelength_error, _ = calibration_file_io.read_calibration_json_file(
+        calibration_file, require_wavelength=False
+    )
+
+    # Assert
+    assert wavelength == 0
+    assert wavelength_error == -1
+
+
 @pytest.mark.integration
 def test_calibration_json_io():
     """Test the calibration file (in Json format) I/O methods
