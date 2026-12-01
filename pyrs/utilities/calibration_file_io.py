@@ -128,7 +128,7 @@ def read_calibration_json_file(calibration_file_name, require_wavelength=True):
     calibration_file_name
     require_wavelength : bool
         refuse a file without a usable wavelength: no ``Lambda``, or one that is zero, negative or not a number
-        (#1172). Without it a missing ``Lambda`` is read as 0, and reduction would apply that wavelength.
+        (#1172). Without it a missing ``Lambda`` is read as 0.
 
     Returns
     -------
