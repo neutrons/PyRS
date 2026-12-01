@@ -94,9 +94,30 @@ def convert_pulses_to_datetime64(h5obj):
     return pulse_time + start_time
 
 
-def calculate_sub_run_time_average(log_property, time_filter) -> float:
-    """Determine the time average value of the supplied log"""
+def _without_non_finite(log_property):
+    """The log without its NaN and infinite samples.
 
+    The DAS starts some logs with a NaN placeholder that lasts until the first reading, which can
+    arrive after a sub-run has begun. Averaged as is, that placeholder makes the whole sub-run NaN.
+    A log with no non-finite sample, or with nothing but non-finite samples, is returned as it is, so
+    a log that was never recorded stays NaN rather than being filled in.
+    """
+    if not isinstance(log_property, FloatTimeSeriesProperty):
+        return log_property  # integer and string logs cannot hold a NaN
+    values = np.asarray(log_property.value)
+    keep = np.isfinite(values)
+    if keep.all() or not keep.any():
+        return log_property
+    finite_log = FloatTimeSeriesProperty(log_property.name)
+    for time, value in zip(np.asarray(log_property.times)[keep], values[keep]):
+        finite_log.addValue(time, float(value))
+    return finite_log
+
+
+def calculate_sub_run_time_average(log_property, time_filter) -> float:
+    """Determine the time average value of the supplied log, ignoring NaN and infinite samples"""
+
+    log_property = _without_non_finite(log_property)
     if log_property.size() == 1:  # single value property just copy
         time_average_value = log_property.value[0]
     elif time_filter is None:  # no filtering means use all values

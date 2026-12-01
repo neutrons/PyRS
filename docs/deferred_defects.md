@@ -201,7 +201,9 @@ without renumbering.
 
   **Found during:** #1098 step 4, running the project-file and NeXus reduction tests together.
   **Why it is deferred.** A test defect outside #1098, and CI is not affected.
-- **DD-34**, 2026-11-25: `calculate_sub_run_time_average` (`pyrs/core/nexus_conversion.py`) returns NaN for
+- ~~**DD-34**~~ **Partly fixed** (#1164: the converter now skips non-finite samples, which recovers the 14% of affected
+  files whose raw log has real readings after the placeholder; the 86% whose raw log never recorded a position are
+  unchanged, see DD-35). Originally, 2026-11-25: `calculate_sub_run_time_average` (`pyrs/core/nexus_conversion.py`) returns NaN for
   `vx/vy/vz` (about 47% of autoreduced files, usually sub-run 0) because the raw logs start with a NaN placeholder
   that overlaps the sub-run window by milliseconds. The strain/stress viewer then aborts on `PointList`'s finite-value
   assertion when a peak is selected (#1147, [ground_truths.md](ground_truths.md)).
