@@ -19,6 +19,17 @@ viewer process aborts (core dump, offscreen test).
 - **It is common.** 2397 of 5147 autoreduced files (47%) have a NaN in `vx/vy/vz`, mostly in sub-run 0 alone (1622)
   or the first three (754), in every run-number range from 1001 to 6528. The loader alone never notices, which is why
   150 recent files with peaks all loaded: `Model.load_hidra_project_file` does not build the point list.
+- **Two kinds of NaN position (measured on the raw NeXus logs of the affected files, #1164).** Of 2395 readable
+  affected files, **344 (14%)** have the NaN placeholder followed by real readings (runs 6528, 2143): the converter
+  can recover these. **2051 (86%)** have a raw log holding only the placeholder: the sample-frame position `vx/vy/vz`
+  was never recorded (runs 4819, 3976, 3954, 4601), in every run-number block from 1000 to 6000. In the ones checked
+  the stage motors `sx/sy/sz` are recorded and finite, but whether they can stand in for `vx/vy/vz` is a question
+  about the physical model, not decided here.
+- **Fix applied for the first kind (#1164).** `calculate_sub_run_time_average` now ignores NaN and infinite samples
+  before averaging; a log with only such samples stays NaN. On runs 6528, 2143, 2416 and 1169, converted before and
+  after: the only values that change are the NaN entries of runs 6528 and 2143 (to the first valid reading, e.g.
+  `vx[0] = 0.0`); no finite value changes. Existing project files keep their NaN until re-reduced (344 would
+  change). The viewer still aborts on the second kind (recorded as DD-35 on `next`).
 - **What was ruled out.** The peak fit itself: a fresh autoreduce of run 2122 (IPTS-24907, `IN718_311.json`) with a
   stubbed `plot_publisher` writes a normal `peaks/IN718_311` group, with a NaN `d reference` (from `"d0": []`) that the
   viewer accepts, and loads and computes a stress. Peak-tag layout, parameter names, project-file version and the
