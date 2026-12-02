@@ -1468,7 +1468,9 @@ def _to_pointlist_and_peaks(
     Raises
     ------
     RuntimeError
-        The peak collection contains at least two points that overlap (closer than `resolution`)
+        The peak collection contains at least two points that overlap (closer than `resolution`), or the project
+        file's data carry no known calibration (#1141): reduced before #1053, without a calibration file before
+        #1141, or an "unknown" or corrupt record
     """
     # load information from a file if it isn't already provided
     closeproject = False
@@ -1484,6 +1486,8 @@ def _to_pointlist_and_peaks(
         if not hidraworkspace:
             hidraworkspace = HidraWorkspace()
             hidraworkspace.load_hidra_project(projectfile, load_raw_counts=False, load_reduced_diffraction=False)
+        # stress/strain analysis needs data with a known calibration: refused otherwise, naming the file (#1141)
+        hidraworkspace.get_applied_calibration()
 
         # get the PeakCollection
         if not peak_collection:
