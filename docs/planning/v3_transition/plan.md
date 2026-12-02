@@ -1,11 +1,11 @@
 # PyRS 3.0: NXstress and NeXus calibration replace project files and JSON calibration
 
 This is the plan and the body of the tracking epic. The child issues are drafted in [issues.md](issues.md).
-Status: **draft for review, nothing filed yet.** Dates marked *(confirm)* are assumptions.
+Status: filed as the 3.0 tracking epic. Dates marked *(confirm)* are assumptions.
 
 ## Goal
 
-Deploy PyRS 3.0 before the start of the next HFIR cycle *(date to confirm)*, and run 3.0 reduction in parallel with
+Deploy PyRS 3.0 before the next HFIR cycle starts on **2 February 2027**, and run 3.0 reduction in parallel with
 production during the current cycle, which ends on **19 December 2026**, so that 3.0 reaches production already
 checked on real runs.
 
@@ -51,9 +51,9 @@ Track 1 feeds Track 2: every difference found in parallel reduction is triaged b
 | **M0 Plan and tracking** | 4 Dec | Epic, issues, milestones, the "breaks 2.x" list started | Plan approved; issues filed |
 | **M1 Parallel-reduction readiness** | 10 Dec | The reduction slice merged to `next` (see below); comparison tool; runbook | Production-equivalent reduction deployed from `next`; first comparison made |
 | **M2 Parallel reduction running** | 10 to 19 Dec | `next` reduces live runs beside production; daily comparison; divergences triaged | Report: every difference explained or quantified |
-| **M3 NXstress default** | 19 Dec (write), January (flip) | NXstress completeness, reduction writes NXstress, viewers read it; flip PR | NXstress is the default on `next` |
+| **M3 NXstress default** | 19 Dec (write), flip by about 9 Jan | NXstress completeness, reduction writes NXstress, viewers read it; flip PR | NXstress is the default on `next` |
 | **M4 Calibration** | in parallel | Recipe study, ring-only window, deprecation of `FitCalibration`, NeXus-only calibration producers, 2θ₀ design | Fixed recipe approved; legacy calibration paths deprecated |
-| **M5 Release** | before the cycle starts | Deprecation warnings, migration guide, docs, release-candidate regression, `qa` → `main`, tag, deploy | 3.0 on `main` |
+| **M5 Release** | release candidate in `qa` by about 12 Jan; `main` by about 30 Jan; cycle starts 2 Feb | Deprecation warnings, migration guide, docs, release-candidate regression, `qa` → `main`, tag, deploy | 3.0 on `main` |
 | **M6 3.1** | after 3.0.x is on `main` | Remove the deprecated code, regenerate test data (#1148) | Legacy code gone |
 
 The holiday gap (about 22 Dec to 2 Jan, *confirm*) leaves little review capacity. Nothing that changes a file format
@@ -76,9 +76,9 @@ Without items 4 and 5, parallel reduction still works with the current project-f
 compare reduced patterns with production. NXstress output in parallel is a stretch goal that depends on items 4 and 5
 landing by about 10 December.
 
-How `next` reaches the machine that runs the parallel reduction is an operations question *(confirm)*: a push to `next`
-already triggers the dev deployment pipeline (`deploy-dev` in `test_and_deploy.yaml`). Pointing a parallel
-autoreduction at that environment is not in this repository.
+The parallel reduction runs on the development environment: a push to `next` already triggers the dev deployment
+pipeline (`deploy-dev` in `test_and_deploy.yaml`). Pointing a parallel autoreduction at that environment is not in
+this repository, and the person who runs it is still to be named (issue P1).
 
 ## Comparison method
 
@@ -111,8 +111,14 @@ autoreduction at that environment is not in this repository.
 
 ## Open questions
 
-1. The start date of the next HFIR cycle.
-2. Who runs the parallel reduction, and on which environment and runs.
-3. Whether 3.0 on `main` means a release candidate in `qa` by that date, or production.
-4. When 3.0.x counts as stable enough for 3.1 to start.
-5. The 2θ₀ removal: remove it from files and hash, or only stop refining it (decide before the hash form freezes).
+1. Who runs the parallel reduction (issue P1).
+2. Whether the release candidate in `qa` is enough by about 12 Jan, with production by about 30 Jan, as scheduled above.
+3. When 3.0.x counts as stable enough for 3.1 to start.
+4. The 2θ₀ removal: remove it from files and hash, or only stop refining it (decide before the hash form freezes).
+
+## Confirmed by the project owner (2026-12-02)
+
+- The next HFIR cycle starts 2 February 2027.
+- The parallel reduction runs on the development environment.
+- The flip PR stays out of the holiday window.
+- The fixed recipe ships in 3.0 as the default, with recipe save and load deprecated; removal waits until 3.1.

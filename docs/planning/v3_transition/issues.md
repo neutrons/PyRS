@@ -1,6 +1,7 @@
 # Draft issues for the PyRS 3.0 transition
 
-Companion to [plan.md](plan.md). Nothing here is filed yet. Each `## ISSUE <key>` block is one issue: the line after
+Companion to [plan.md](plan.md). **Filed on 2026-12-02** under the epic #1176; the keys map to issue numbers as listed
+below, and the issues on GitHub are the source of truth from now on (this file is the original draft). Each `## ISSUE <key>` block is one issue: the line after
 the title gives the milestone, then a body. Keys (P1, S2, ...) stand in for issue numbers in "Depends on" until the
 issues are filed, then they are replaced by the real numbers. **Milestones:** `PyRS 3.0` exists; `PyRS 3.1` has to
 be created. **Existing issues** are linked, not duplicated: #1054, #1099, #1140 to #1143, #1146, #1147, #1148, #1157,
@@ -8,6 +9,9 @@ be created. **Existing issues** are linked, not duplicated: #1054, #1099, #1140 
 
 Every issue that changes scientific production code ends with the same condition: **each change is proposed with its
 effect quantified and needs approval; no value changes unless stated.**
+
+
+**Key to issue number:** P1 = #1177, P2 = #1178, P3 = #1179, P4 = #1180, P5 = #1181, P6 = #1182, S1 = #1183, S2 = #1184, S3 = #1185, S4 = #1186, S5 = #1187, S6 = #1188, S7 = #1189, S8 = #1190, S9 = #1191, S10 = #1192, C1 = #1193, C2 = #1194, C3 = #1195, C4 = #1196, C5 = #1197, C6 = #1198, D1 = #1199, D2 = #1200, D3 = #1201, D4 = #1202, R1 = #1203, R2 = #1204, R3 = #1205, K1 = #1206, K2 = #1207, K3 = #1208, K4 = #1209, K5 = #1210.
 
 ---
 
