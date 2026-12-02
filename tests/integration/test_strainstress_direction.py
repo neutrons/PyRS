@@ -22,17 +22,20 @@ from typing import Callable
 import numpy as np
 import pytest
 
+from pyrs.core.calibration import nominal_calibration, reduction_l2, run_monosetting
 from pyrs.core.workspaces import HidraWorkspace
 import pyrs.interface.strainstressviewer.model as model_module
 from pyrs.interface.strainstressviewer.model import Model
 from pyrs.projectfile.file_mode import HidraProjectFileMode
 from pyrs.projectfile.file_object import HidraProjectFile
+from tests.util.project_file_helpers import write_strain_project
 
 pytestmark = pytest.mark.integration
 
 
 def _project_with_direction(tmp_path: Path, minimal_HidraWorkspace, direction: str | None) -> Path:
-    """A Hidra project file whose `direction` log holds `direction`, or has none."""
+    """A Hidra project file whose `direction` log holds `direction`, or has none. It records the nominal calibration,
+    as a file reduced since #1141 does, so only the direction decides whether it loads."""
     ws = minimal_HidraWorkspace(sub_runs=[1, 2, 3], with_instrument=True, with_masks=True)
     if direction is not None:
         points = ws.get_sub_runs().raw_copy()
@@ -41,6 +44,9 @@ def _project_with_direction(tmp_path: Path, minimal_HidraWorkspace, direction: s
     project = HidraProjectFile(str(path), HidraProjectFileMode.OVERWRITE)
     ws.save_experimental_data(project, sub_runs=ws.get_sub_runs(), ignore_raw_counts=True)
     ws.save_reduced_diffraction_data(project)
+    points = ws.get_sub_runs()
+    applied = nominal_calibration(run_monosetting(ws, points), l2=reduction_l2(ws, points))
+    project.write_reduction_provenance(applied_calibration={"source": "none"}, applied=applied)
     project.save(False)
     return path
 
@@ -198,22 +204,29 @@ class TestNoPartiallySuccessfulLoad:
     stale strain, or raising inside the slot on a fresh model.
     """
 
-    DATA = "tests/data/HB2B_1320.h5"  # records peak `peak0`
+    @pytest.fixture
+    def data(self, tmp_path: Path) -> str:
+        """Run 1320's sample positions with a synthetic `peak0` and a calibration record (#1141)."""
+        return str(
+            write_strain_project(
+                tmp_path / "HB2B_1320.h5", positions_from="tests/data/HB2B_1320.h5", peak_tags={"peak0": 1.0}
+            )
+        )
 
     @pytest.fixture
-    def loaded(self, model_and_failures):
+    def loaded(self, model_and_failures, data):
         model, failures = model_and_failures
-        model.e11 = self.DATA
-        model.e22 = self.DATA
+        model.e11 = data
+        model.e22 = data
         model.selectedPeak = "peak0"
         assert model._e22_strain is not None
         return model, failures
 
-    def _session(self, tmp_path: Path, **overrides) -> Path:
+    def _session(self, tmp_path: Path, project: str, **overrides) -> Path:
         data = {
             "stress_case": "In-plane-stress",  # as the controller passes it to the model
-            "filenames_11": [self.DATA],
-            "filenames_22": [self.DATA],
+            "filenames_11": [project],
+            "filenames_22": [project],
             "filenames_33": [],
             "peak_tag": "peak0",
             "youngs_modulus": 200.0,
@@ -244,10 +257,10 @@ class TestNoPartiallySuccessfulLoad:
         [{"filenames_22": ["missing.h5"]}, {"peak_tag": "no_such_peak"}],
         ids=["unloadable file", "absent peak"],
     )
-    def test_failed_session_restore_clears_everything(self, loaded, tmp_path, overrides):
+    def test_failed_session_restore_clears_everything(self, loaded, data, tmp_path, overrides):
         # Arrange -- a model already holding a session
         model, failures = loaded
-        path = self._session(tmp_path, **overrides)
+        path = self._session(tmp_path, data, **overrides)
 
         # Act -- must not raise, nor compute stress from the earlier session
         model.from_json(str(path))
@@ -260,17 +273,30 @@ class TestNoPartiallySuccessfulLoad:
         assert model.stress is None
         assert model.peakTags == [] and model.selectedPeak is None
 
-    def test_session_restore_succeeds(self, model_and_failures, tmp_path):
+    def test_session_restore_succeeds(self, model_and_failures, data, tmp_path):
         # Arrange -- the view refreshes its peak list on "peakTags"
         model, failures = model_and_failures
         updated: list = []
         model.propertyUpdated.connect(updated.append)
 
         # Act
-        model.from_json(str(self._session(tmp_path)))
+        model.from_json(str(self._session(tmp_path, data)))
 
         # Assert
         assert not failures
         assert model.stress is not None
         assert model.peakTags == ["peak0"]
         assert updated.index("peakTags") < updated.index("modelUpdated")
+
+
+def test_project_without_calibration_record_is_reported(model_and_failures) -> None:
+    """The viewer refuses a project file whose data carry no known calibration (#1141), and says why"""
+    # Arrange - the historic HB2B_1320.h5 was reduced before #1053
+    model, failures = model_and_failures
+
+    # Act
+    workspace, peaks = model.load_hidra_project_file("tests/data/HB2B_1320.h5", "11")
+
+    # Assert
+    assert workspace is None and peaks == {}
+    assert len(failures) == 1 and "has no applied calibration" in failures[0][1]

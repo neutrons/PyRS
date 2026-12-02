@@ -13,16 +13,24 @@ Typical use:
 3. Point the code under test at the returned path.
 """
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Callable
 
+import h5py
+import numpy as np
 import pytest
 
 from pyrs.core.calibration import nominal_calibration, reduction_l2, run_monosetting
+from pyrs.core.peak_profile_utility import get_parameter_dtype
 from pyrs.core.instrument_geometry import HidraSetup
 from pyrs.core.workspaces import HidraWorkspace
 from pyrs.dataobjects import HidraConstants  # type: ignore
+from pyrs.peaks.peak_collection import PeakCollection
 from pyrs.projectfile.file_object import HidraProjectFile, HidraProjectFileMode
+from pyrs.utilities.convertdatatypes import to_text
+from tests.util.peak_collection_helpers import SEED
+from tests.util.workspace_helpers import make_minimal_HidraWorkspace
 
 
 @pytest.fixture
@@ -110,3 +118,89 @@ def write_minimal_h5_project(tmp_path: Path) -> Callable[..., Path]:
         return file_path
 
     return _init
+
+
+# a synthetic PseudoVoigt peak near 90 degrees: with the wavelength below its d-spacing is about 1.09 angstrom, so a
+# d-reference of 1.0 (the historic files' placeholder) gives a finite, non-zero strain at every point
+_PEAK_CENTRE = 90.0
+_WAVELENGTH = 1.54
+
+
+def write_strain_project(
+    file_path: Path,
+    *,
+    positions_from: str,
+    peak_tags: Mapping[str, float],
+    seed: int = SEED,
+) -> Path:
+    """Write a project file for stress/strain tests: real sample positions, synthetic peaks, a calibration record.
+
+    The historic test project files were reduced before #1053 and record no calibration, so stress/strain analysis
+    refuses them (#1141). Tests that only need their *structure* use this instead. It copies, from `positions_from`,
+    the sub-runs, the sample positions (`vx`, `vy`, `vz`) and the run number: motor logs, which no calibration
+    changes, so every count, bin and point match derived from them stays the same. The peaks are synthetic (centres
+    near 90 degrees, small non-zero errors), so no test may assert a value derived from them, and the file records
+    the nominal calibration: the data are synthetic, so the record claims nothing about real data.
+
+    Args:
+        file_path: The project file to write.
+        positions_from: A historic project file whose sub-runs, positions and run number are copied.
+        peak_tags: Each peak tag to write, with its d-reference.
+        seed: Seeds the synthetic peak values.
+
+    Returns:
+        `file_path`.
+
+    Example:
+        >>> write_strain_project(tmp_path / "HB2B_1320.h5", positions_from="tests/data/HB2B_1320.h5",
+        ...                      peak_tags={"peak0": 1.0})
+    """
+    with h5py.File(positions_from, "r") as source:
+        logs = source["raw data/logs"]
+        sub_runs = np.asarray(logs["sub-runs"][()], dtype=int)
+        positions = {name: np.asarray(logs[name][()], dtype=float) for name in ("vx", "vy", "vz")}
+        run_number = int(to_text(logs["run_number"][()][0]))
+
+    workspace = make_minimal_HidraWorkspace(sub_runs=sub_runs, name=file_path.stem, with_instrument=True)
+    for name, values in positions.items():
+        workspace.set_sample_log(name, sub_runs, values)
+    workspace.set_sample_log("run_number", sub_runs, np.full(sub_runs.size, run_number))
+
+    project = HidraProjectFile(str(file_path), mode=HidraProjectFileMode.OVERWRITE)
+    workspace.save_experimental_data(project, sub_runs=None, ignore_raw_counts=True)
+    workspace.save_reduced_diffraction_data(project, sub_runs=None)
+    project.write_instrument_geometry(HidraSetup(workspace.get_instrument_setup()))
+    project.write_wavelength(_WAVELENGTH)
+    applied = nominal_calibration(run_monosetting(workspace, sub_runs), l2=reduction_l2(workspace, sub_runs))
+    project.write_reduction_provenance(applied_calibration={"source": "none"}, applied=applied)
+    rng = np.random.default_rng(seed)
+    for tag, d_reference in peak_tags.items():
+        peaks = PeakCollection(
+            tag,
+            "PseudoVoigt",
+            "Linear",
+            wavelength=_WAVELENGTH,
+            d_reference=d_reference,
+            projectfilename=str(file_path),
+            runnumber=run_number,
+        )
+        dtypes = dict(get_parameter_dtype("PseudoVoigt", "Linear"))
+        values = np.zeros(sub_runs.size, list(dtypes.items()))
+        errors = np.zeros(sub_runs.size, list(dtypes.items()))
+        for name in dtypes:
+            values[name] = {
+                "Height": 500.0,
+                "Intensity": 500.0,
+                "PeakCentre": _PEAK_CENTRE,
+                "FWHM": 0.5,
+                "Sigma": 0.2,
+                "Mixing": 0.5,
+                "A0": 10.0,
+                "A1": 0.01,
+            }[name] * rng.uniform(0.99, 1.01, sub_runs.size)
+            errors[name] = np.abs(values[name]) * 0.01
+        peaks.set_peak_fitting_values(sub_runs, values, errors, np.ones(sub_runs.size))
+        project.write_peak_parameters(peaks)
+    project.save()
+    project.close()
+    return file_path

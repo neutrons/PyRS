@@ -287,6 +287,8 @@ class Model(QObject):
             # `direction` property too, which is what NXstress reads and restores.
             restore(ws, "direction", direction)
             ws.load_hidra_project(source_project, False, False)
+            # stress/strain analysis needs data with a known calibration (#1141); the reason is reported below
+            ws.get_applied_calibration()
             # The direction is the user's assertion about which file is which, made
             # in the file-selection UI. If the project itself records one and the two
             # disagree, one of them is wrong and neither this model nor the viewer

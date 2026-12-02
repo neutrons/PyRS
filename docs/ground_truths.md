@@ -3776,8 +3776,19 @@ callers never compare shift components, rotations, 2θ₀, wavelength or errors 
   checked first, `check_reduction_provenance`), CombineRuns' `.h5` export, the peak-fitting save and the
   texture-fitting save. A failed write clears every attribute and dataset of its record. NXstress saves are
   #1132's: there, any file without the hash is fully rejected.
-- **Still to come (blocked by #1148):** the Strain/Stress viewer and `StrainField(filename=...)` refuse project
-  files without a record. The stress/strain test data were reduced before #1053, so they are re-reduced first.
+- **Stress/strain analysis refuses data without a known calibration** ("option 2", user decision): the Strain/Stress
+  viewer's loader (the reason shown through `failureMsg`) and `StrainField(filename=...)` itself, so scripts are
+  covered too.
+- **Test data.** The stress/strain tests' project files were reduced before #1053.
+  - **Most tests need only their structure** (#1148 step 1, user decision: "copy the real motor logs"). They use
+    `tests/util/project_file_helpers.write_strain_project`: the historic file's sub-runs, sample positions
+    (`vx`/`vy`/`vz`) and run number, synthetic peaks near 90°, and the nominal calibration record. Motor positions
+    do not depend on calibration, so every count, bin edge, NaN count and d0-grid match the tests assert stays
+    exactly as before. No test may assert a value derived from the synthetic peaks.
+  - **The six gold-CSV tests of `test_write_stress_csv.py` need run 1320's real data.** They are strict `xfail`s,
+    raising the refusal's `RuntimeError`, until #1148 re-reduces run 1320 (its raw data are only on `/HFIR`) and
+    regenerates their gold files.
+  - **HB2B_1327/1328 stay historic:** CombineRuns and the provenance tests use them as files reduced before #1053.
 - **Scope split:** #1132 rebases onto this work. It replaces its `(shift, errors)` tuple with the record and writes
   and reads the source and hash in NXstress. #1140 (one wavelength per NXstress entry; merges refused by hash) and
   #1146 (strain/stress merges by hash) build on it.
