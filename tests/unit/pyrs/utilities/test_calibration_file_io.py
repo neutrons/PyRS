@@ -3,6 +3,7 @@
 import os
 import pytest
 from pyrs.utilities import calibration_file_io
+import copy
 import json
 import datetime
 
@@ -28,8 +29,8 @@ def test_check_calibration_status_nonnegative_status_ok(status):
     # Assert - no exception raised
 
 
-def _write_calibration(path, **two_theta_keys):
-    """A calibration JSON with every key the writer produces, the 2theta_0 keys as given."""
+def _calibration_dict(*, drop=(), **overrides):
+    """A calibration dictionary with every key the writer produces, but ``drop`` and with ``overrides`` applied."""
     calibration = {
         "Shift_x": 0.001,
         "Shift_y": -0.002,
@@ -47,8 +48,15 @@ def _write_calibration(path, **two_theta_keys):
         "error_Lambda": 1e-4,
         "Status": 1.0,
     }
-    calibration.update(two_theta_keys)
-    path.write_text(json.dumps(calibration))
+    calibration.update(overrides)
+    for key in drop:
+        del calibration[key]
+    return calibration
+
+
+def _write_calibration(path, *, drop=(), **overrides):
+    """A calibration JSON of :func:`_calibration_dict`; returns its file name."""
+    path.write_text(json.dumps(_calibration_dict(drop=drop, **overrides)))
     return str(path)
 
 
@@ -126,6 +134,117 @@ def test_round_trip_keeps_nonzero_tth0(tmp_path):
     assert json.loads(open(target).read())["TTH_0"] == pytest.approx(-0.4)
     assert reread.two_theta_0 == pytest.approx(-0.4)
     assert reread_error.two_theta_0 == pytest.approx(0.05)
+
+
+@pytest.mark.parametrize("wavelength", [0.0, -1.5, float("nan"), float("inf"), "abc", None])
+def test_read_unusable_wavelength_raises(tmp_path, wavelength):
+    """Regression (#1172): a Lambda that is not a positive finite number was read and applied as it stood"""
+    # Arrange
+    calibration_file = _write_calibration(tmp_path / "cal.json", TTH_0=0.0, error_TTH_0=0.01, Lambda=wavelength)
+
+    # Act / Assert
+    with pytest.raises(ValueError, match="unusable wavelength") as error:
+        calibration_file_io.read_calibration_json_file(calibration_file)
+    assert calibration_file in str(error.value)
+    assert repr(wavelength) in str(error.value)
+
+
+@pytest.mark.parametrize("dropped", [("Lambda", "error_Lambda"), ("Lambda",)])
+def test_read_missing_wavelength_raises(tmp_path, dropped):
+    """Regression (#1172): a calibration without Lambda was read with a wavelength of 0, with or without its error"""
+    # Arrange
+    calibration_file = _write_calibration(tmp_path / "cal.json", drop=dropped, TTH_0=0.0, error_TTH_0=0.01)
+
+    # Act / Assert
+    with pytest.raises(ValueError, match="no wavelength") as error:
+        calibration_file_io.read_calibration_json_file(calibration_file)
+    assert calibration_file in str(error.value)
+
+
+def test_read_usable_wavelength_unchanged(tmp_path):
+    """A normal calibration reads with the wavelength and error it was written with"""
+    # Arrange
+    calibration_file = _write_calibration(tmp_path / "cal.json", TTH_0=0.0, error_TTH_0=0.01)
+
+    # Act
+    _, _, wavelength, wavelength_error, _ = calibration_file_io.read_calibration_json_file(calibration_file)
+
+    # Assert
+    assert wavelength == 1.54
+    assert wavelength_error == 1e-4
+
+
+def test_read_without_require_wavelength_reads_missing_as_zero(tmp_path):
+    """require_wavelength=False keeps the earlier reading: no Lambda is 0 with an error of -1"""
+    # Arrange
+    calibration_file = _write_calibration(
+        tmp_path / "cal.json", drop=("Lambda", "error_Lambda"), TTH_0=0.0, error_TTH_0=0.01
+    )
+
+    # Act
+    _, _, wavelength, wavelength_error, _ = calibration_file_io.read_calibration_json_file(
+        calibration_file, require_wavelength=False
+    )
+
+    # Assert
+    assert wavelength == 0
+    assert wavelength_error == -1
+
+
+def test_read_wavelength_without_error_raises(tmp_path):
+    """Unchanged by #1172: Lambda without error_Lambda is a missing wavelength parameter"""
+    # Arrange
+    calibration_file = _write_calibration(tmp_path / "cal.json", drop=("error_Lambda",), TTH_0=0.0, error_TTH_0=0.01)
+
+    # Act / Assert
+    with pytest.raises(RuntimeError, match="Missing wave length related parameter"):
+        calibration_file_io.read_calibration_json_file(calibration_file)
+
+
+def test_read_missing_status_raises(tmp_path):
+    """Unchanged by #1172: the other missing-key errors are still RuntimeErrors"""
+    # Arrange
+    calibration_file = _write_calibration(tmp_path / "cal.json", drop=("Status",), TTH_0=0.0, error_TTH_0=0.01)
+
+    # Act / Assert
+    with pytest.raises(RuntimeError, match="Missing status parameter"):
+        calibration_file_io.read_calibration_json_file(calibration_file)
+
+
+def test_read_missing_wavelength_and_status_raises_wavelength(tmp_path):
+    """The wavelength is checked first: a file missing both reports the wavelength"""
+    # Arrange
+    calibration_file = _write_calibration(
+        tmp_path / "cal.json", drop=("Lambda", "error_Lambda", "Status"), TTH_0=0.0, error_TTH_0=0.01
+    )
+
+    # Act / Assert
+    with pytest.raises(ValueError, match="no wavelength"):
+        calibration_file_io.read_calibration_json_file(calibration_file)
+
+
+def test_from_dict_leaves_input_unchanged():
+    """The caller's dictionary is not rewritten by the legacy two_theta_0 move or the missing-key fill"""
+    # Arrange
+    calibration = _calibration_dict(drop=("Shift_x", "error_Shift_x"), two_theta_0=0.2, error_two_theta_0=0.01)
+    snapshot = copy.deepcopy(calibration)
+
+    # Act
+    shift, _, _, _, _ = calibration_file_io.calibration_from_dict(calibration, "cal.json")
+
+    # Assert
+    assert calibration == snapshot
+    assert shift.two_theta_0 == pytest.approx(0.2)
+
+
+def test_from_dict_unusable_wavelength_raises():
+    """A dictionary with no file name is checked too, and the error still names the value"""
+    # Arrange
+    calibration = _calibration_dict(Lambda=-1.5)
+
+    # Act / Assert
+    with pytest.raises(ValueError, match=r"unusable wavelength \(Lambda = -1.5\)"):
+        calibration_file_io.calibration_from_dict(calibration)
 
 
 @pytest.mark.integration

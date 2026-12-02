@@ -152,3 +152,35 @@ def test_manual_reduction_subruns(tmpdir, manual_reduction_window):
         qtbot.wait(wait)
 
     window.hide()
+
+
+def test_unusable_wavelength_shows_error(tmpdir, manual_reduction_window, monkeypatch):
+    """Regression (#1172): a calibration without a usable wavelength is reported, not raised out of the slot"""
+    # Arrange
+    window, qtbot = manual_reduction_window
+    bad_calibration = tmpdir.join("zero_wavelength.json")
+    bad_calibration.write(
+        '{"Shift_x": 0.0, "Shift_y": 0.0, "Shift_z": 0.0, "Rot_x": 0.0, "Rot_y": 0.0, "Rot_z": 0.0, '
+        '"TTH_0": 0.0, "Lambda": 0.0, "error_Shift_x": 0.0, "error_Shift_y": 0.0, "error_Shift_z": 0.0, '
+        '"error_Rot_x": 0.0, "error_Rot_y": 0.0, "error_Rot_z": 0.0, "error_TTH_0": 0.0, "error_Lambda": 0.0, '
+        '"Status": 1}'
+    )
+    window.ui.lineEdit_runNumber.setText("tests/data/HB2B_938.nxs.h5")
+    window.ui.lineEdit_maskFile.setText("tests/data/HB2B_Mask_12-18-19.xml")
+    window.ui.lineEdit_calibrationFile.setText(str(bad_calibration))
+    window.ui.lineEdit_vanRunNumber.setText("")
+    window.ui.lineEdit_outputDirectory.setText(str(tmpdir))
+    messages = []
+    monkeypatch.setattr(
+        "pyrs.interface.manual_reduction.manual_reduction_viewer.pop_message",
+        lambda parent, message, detailed_message=None, message_type="error": messages.append(detailed_message),
+    )
+
+    # Act
+    qtbot.mouseClick(window.ui.pushButton_splitConvertSaveProject, QtCore.Qt.LeftButton)
+    qtbot.wait(wait)
+
+    # Assert
+    assert len(messages) == 1
+    assert "unusable wavelength" in messages[0]
+    assert str(bad_calibration) in messages[0]
