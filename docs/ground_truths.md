@@ -3781,3 +3781,48 @@ Pixel-2θ differences are the largest change over the detector grid; "precision"
 
 **Defaults:** the study found nothing to change: 2θ₀ held at 0, 5 strips, up to 10 rounds, the shared mask, the nominal
 start.
+
+## Ring calibration recipe study: the staged passes, polish and stage order barely matter (2026-12, #1193)
+
+A study with no production change: 11 recipes (`PixelCalibration.iterate` as each extraction round runs it) on 12 runs, the 11
+powder runs of #1097 (IPTS-36131, Si331AF and Si422, including the slit runs 5352 and 5351) and HB2B_3489. The reference is
+the most thorough recipe: stages repeated until no parameter moves by more than 1e-3 per pass, then the joint polish.
+Everything else is the default `calibrate_rings` (5 strips, up to 10 extraction rounds, default mask). The scripts and
+results are not in the repository. "Within precision" means the largest pixel-2θ change from the reference is below the
+reference's `statistical_precision`.
+
+**Whole runs (12 runs each):**
+
+| Recipe | Converged | Worst change / precision | Worst change (mdeg) | Runs with a parameter at a bound | Total time (s) |
+|---|---|---|---|---|---|
+| 1 pass, no polish | 10/12 | 1.71 (5351) | 12.5 | 0 | 176 |
+| 1 pass + polish | 12/12 | 0.00 | 0.02 | 0 | 77 |
+| 2 passes, no polish | 12/12 | 0.74 | 6.7 | 0 | 123 |
+| 2 passes + polish | 12/12 | 0.32 | 3.3 | 0 | 75 |
+| 3 passes, no polish | 12/12 | 0.49 | 6.9 | 0 | 115 |
+| **3 passes + polish (deployed)** | 12/12 | 0.00 | 0.00 | 0 | 76 |
+| to convergence + polish (reference) | 12/12 | | | 0 | 99 |
+| joint refinement only | 12/12 | 0.51 | 5.4 | 0 | 71 |
+| joint refinement twice | 12/12 | 0.00 | 0.00 | 0 | 77 |
+| order rotation, shift, wavelength | 12/12 | 0.00 | 0.00 | **3** | 85 |
+| order wavelength, shift, rotation | 12/12 | 0.00 | 0.00 | **2** | 77 |
+
+**Held-out (leave one arm position out, 4 positions per run, 48 folds; the #1074 method):** the difference of held-out ring
+rms from the reference is within ±0.3 mdeg, comparable to its standard error (0.0–0.3), for every recipe: no recipe
+predicts unseen positions better. The reference and most recipes with a polish converge in 42 of 48 folds (41 for 1 pass +
+polish and joint only); without a polish, 36 to 42.
+
+- **The polish is what matters; the stage passes do not.** Without it, 1 pass fails to converge on 2 runs and ends up to 12 mdeg
+  from the reference; with it, one pass reproduces the reference to 0.02 mdeg on all 12 runs.
+- **The joint refinement alone also converges** on all 12 runs, within 5.4 mdeg (0.5 × precision) of the reference.
+  Run twice it matches the reference exactly. The extraction rounds already supply the robustness the stages give from poor
+  starts.
+- **Stage order matters only for bounds:** both reorderings end with parameters at a stage bound on 2 or 3 runs; the
+  default order never does.
+- **Run time is set by the extraction, not the recipe:** the whole-run totals of the cheaper recipes differ by under 10 %
+  (71–77 s for 12 runs), within the machine's load noise.
+- **Held-out failures are not the recipe's:** the non-converging folds are mostly shared by the reference and the
+  default recipe (a missing arm position leaves a run underdetermined, as in #1074).
+- **Proposal (for approval, not applied):** no change is needed. The deployed recipe is within noise of the cheapest.
+  If a simpler recipe is wanted, 1 pass + polish matches the reference to 0.02 mdeg on every run, and joint-only is the
+  cheapest within precision (5.4 mdeg worst).
