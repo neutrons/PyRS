@@ -131,6 +131,8 @@ Loads and saves NXstress for all directions (phase 3, #1123). Includes #1164 (Na
 ## ISSUE S8: Detector calibration window loads reduced data from NXstress
 Milestone: PyRS 3.0
 
+**Dropped 2026-12-02 (#1190 closed as not planned): the calibration window loads raw data only.**
+
 The window's data loading uses NXstress; the calibration it computes is exported as `.nxs` (C4). **Depends on** S2.
 
 ## ISSUE S9: Scripts and command-line tools on NXstress
