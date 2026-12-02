@@ -70,7 +70,7 @@ The goal is that reduction in `next` is production-equivalent and can run unatte
 5. **The missing-geometry defect** (recorded as "DD-34" in #1132, a number `next` already uses for another defect): a
    project file reduction writes to a new path has no instrument geometry, so NXstress cannot be written from it.
    Needed before reduction can write NXstress (issue P5).
-6. **#1157** Backport of DD-35 to 2.0.2 (separate, 2.x).
+6. **#1157** Backport of DD-35 to the 2.x line (separate, 2.x; the `PyRS 2.0.2` milestone predates v2.1.0).
 
 Without items 4 and 5, parallel reduction still works with the current project-file output, and that is enough to
 compare reduced patterns with production. NXstress output in parallel is a stretch goal that depends on items 4 and 5
