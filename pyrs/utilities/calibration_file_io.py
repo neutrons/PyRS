@@ -2,6 +2,7 @@
 from pyrs.utilities import checkdatatypes
 from pyrs.core.instrument_geometry import DENEXDetectorShift, DENEXDetectorGeometry
 import json
+import math
 
 
 def check_calibration_dictionary(calib_dict):
@@ -84,7 +85,20 @@ def check_calibration_status(status):
         )
 
 
-def read_calibration_json_file(calibration_file_name):
+def _check_wavelength(wavelength, calibration_file_name):
+    """Refuse a wavelength reduction cannot apply: zero, negative or not a number (#1172, from #1098 on next)."""
+    try:
+        value = float(wavelength)
+    except (TypeError, ValueError):
+        value = float("nan")
+    if not (math.isfinite(value) and value > 0):
+        raise ValueError(
+            f"calibration {calibration_file_name} gives an unusable wavelength (Lambda = {wavelength!r}); "
+            "it cannot be applied"
+        )
+
+
+def read_calibration_json_file(calibration_file_name, require_wavelength=True):
     """Import calibration file in json format
 
     Example:  input JSON
@@ -112,6 +126,9 @@ def read_calibration_json_file(calibration_file_name):
     Parameters
     ----------
     calibration_file_name
+    require_wavelength : bool
+        refuse a file without a usable wavelength: no ``Lambda``, or one that is zero, negative or not a number
+        (#1172). Without it a missing ``Lambda`` is read as 0.
 
     Returns
     -------
@@ -119,6 +136,11 @@ def read_calibration_json_file(calibration_file_name):
         (DENEXDetectorShift, DENEXDetectorShift, float, float, int)
         detector position shifts as the calibration result,detector position shifts error from fitting
         status
+
+    Raises
+    ------
+    ValueError
+        If ``require_wavelength`` is True and the file has no usable wavelength
 
     """
 
@@ -131,8 +153,39 @@ def read_calibration_json_file(calibration_file_name):
     if calib_dict is None:
         raise RuntimeError("Failed to load JSON calibration file {}".format(calibration_file_name))
 
+    return calibration_from_dict(calib_dict, calibration_file_name, require_wavelength=require_wavelength)
+
+
+def calibration_from_dict(calib_dict, calibration_file_name="", require_wavelength=True):
+    """A calibration as read from its dictionary (the calibration JSON's keys)
+
+    Parameters
+    ----------
+    calib_dict : dict
+        ``Shift_x`` ... ``TTH_0``, ``Lambda``, their ``error_`` keys and ``Status``; the legacy
+        ``two_theta_0`` is accepted (:func:`check_calibration_dictionary`)
+    calibration_file_name : str
+        where the dictionary came from, for the shift and for error messages
+    require_wavelength : bool
+        refuse a dictionary without a usable ``Lambda`` (#1172); see :func:`read_calibration_json_file`
+
+    Returns
+    -------
+    ~tuple
+        (DENEXDetectorShift, DENEXDetectorShift, float, float, int) as :func:`read_calibration_json_file`
+
+    Raises
+    ------
+    ValueError
+        If ``require_wavelength`` is True and the dictionary has no usable wavelength
+    """
+    # a calibration without its wavelength cannot be applied: reading it would give 0 (#1172)
+    if require_wavelength:
+        if "Lambda" not in calib_dict:
+            raise ValueError(f"calibration {calibration_file_name} gives no wavelength (Lambda); it cannot be applied")
+        _check_wavelength(calib_dict["Lambda"], calibration_file_name)
     # check for properly formated dictionary
-    calib_dict = check_calibration_dictionary(calib_dict)
+    calib_dict = check_calibration_dictionary(dict(calib_dict))
 
     # Convert dictionary to DENEXDetectorShift
     try:
