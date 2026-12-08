@@ -1,6 +1,7 @@
 """The applied-calibration record (#1141): its identity is a content hash, and it refuses what cannot be stated"""
 
 import dataclasses
+import json
 import hashlib
 import math
 import struct
@@ -260,7 +261,7 @@ def test_stored_record_round_trips():
         (lambda d: d.pop("content_hash"), "incomplete"),
         (lambda d: d.update(source="unknown"), "calibration source 'unknown'"),
         (lambda d: d.update(wavelength=-1.0), "invalid"),
-        (lambda d: d.update(status=float("inf")), "invalid"),  # json.loads reads 1e309 as inf
+        (lambda d: d.update(status=json.loads("1e309")), "invalid"),  # JSON's 1e309 reads back as infinity
         (lambda d: d.update(l2=10**400), "invalid"),  # a JSON integer too large for a float
     ],
     ids=["tampered", "no-hash", "unknown-source", "invalid-value", "infinite-status", "huge-number"],

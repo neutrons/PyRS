@@ -8,7 +8,7 @@ import pytest
 
 from pyrs.calibration.provenance import file_record
 from pyrs.core.calibration import CalibrationSource, nominal_calibration
-from pyrs.core.instrument_geometry import DENEXDetectorGeometry, DENEXDetectorShift
+from pyrs.core.instrument_geometry import DENEXDetectorGeometry, DENEXDetectorShift, HidraSetup
 from pyrs.core.monosetting import MonoSetting
 from pyrs.core.nexus_conversion import NeXusConvertingApp
 from pyrs.core.powder_pattern import ReductionApp
@@ -391,23 +391,41 @@ def test_append_without_record_skips_the_reload(tmp_path, monkeypatch):
     assert not reloads and not combined.has_applied_calibration()
 
 
-def test_appended_older_file_keeps_its_own_distance(tmp_path):
-    """An appended file reduced between #1053 and #1141 is rebuilt at the distance it states, not at the first
-    file's: the same calibration at another distance is another calibration (#1141 review)"""
-    # Arrange - both reduced with REFERENCE and without L2 logs; the appended one states 0.99 m, the combined
-    # workspace holds the first file's geometry (0.985 m)
+def _write_geometry(path, arm_length):
+    """Store an instrument geometry in a project file, as converted files carry one."""
+    project = HidraProjectFile(str(path), HidraProjectFileMode.READWRITE)
+    project.write_instrument_geometry(
+        HidraSetup(DENEXDetectorGeometry(1024, 1024, 0.3 / 1024, 0.3 / 1024, arm_length, False))
+    )
+    project.close()
+
+
+@pytest.mark.parametrize(
+    "stated_by, appended_l2, kept",
+    [("record", 0.99, False), ("record", 0.985, True), ("geometry", 0.99, False)],
+    ids=["record-other-distance", "record-same-distance", "own-geometry"],
+)
+def test_appended_older_file_keeps_its_own_distance(tmp_path, stated_by, appended_l2, kept):
+    """An appended file reduced between #1053 and #1141 is rebuilt at the distance it states (its record's run
+    geometry, or its own geometry), never at the first file's: the same calibration at another distance is another
+    calibration (#1141 review)"""
+    # Arrange - both reduced with REFERENCE, without L2 logs; the first file stores a 0.985 m geometry
     paths = []
     for name in ("first.h5", "appended.h5"):
         path, _ = _saved(tmp_path, name, REFERENCE)
         _as_written_before_1141(path)
         paths.append(path)
-    with h5py.File(paths[1], "a") as h5:
-        h5["instrument/calibration"].attrs["calibration_run_geometry"] = json.dumps(
-            dict(RUN_GEOMETRY, arm_length=0.99)
-        )
+    _write_geometry(paths[0], 0.985)
+    if stated_by == "record":
+        with h5py.File(paths[1], "a") as h5:
+            h5["instrument/calibration"].attrs["calibration_run_geometry"] = json.dumps(
+                dict(RUN_GEOMETRY, arm_length=appended_l2)
+            )
+    else:
+        _write_geometry(paths[1], appended_l2)
     combined = _loaded(paths[0])
-    combined.set_instrument_geometry(DENEXDetectorGeometry(1024, 1024, 0.3 / 1024, 0.3 / 1024, 0.985, False))
-    assert combined.has_applied_calibration()
+    assert combined.get_applied_calibration().l2 == 0.985
+    assert _loaded(paths[1]).get_applied_calibration().l2 == appended_l2
 
     # Act
     project = HidraProjectFile(str(paths[1]), HidraProjectFileMode.READONLY)
@@ -415,7 +433,7 @@ def test_appended_older_file_keeps_its_own_distance(tmp_path):
     project.close()
 
     # Assert
-    assert not combined.has_applied_calibration()
+    assert combined.has_applied_calibration() is kept
 
 
 def test_older_project_file_loads_without_record():
@@ -463,8 +481,9 @@ def test_older_none_record_is_not_rebuilt(tmp_path):
 
 
 def test_unstatable_calibration_stops_before_reducing(tmp_path, monkeypatch):
-    """A calibration whose record cannot be built stops the reduction before it changes the workspace: the data
-    are never labelled with an earlier calibration (#1141 review)"""
+    """A calibration whose record cannot be built stops the reduction before it reduces anything or records a
+    calibration (#1141 review). With an earlier reduction in the workspace, see
+    test_unstatable_calibration_keeps_the_wavelength."""
     # Arrange - an error that is neither >= 0 nor a -1/-2 code
     shift, error, wavelength, wavelength_error, status = read_calibration_json_file(REFERENCE)
     error.center_shift_x = -0.5
@@ -583,16 +602,19 @@ def test_unstatable_calibration_keeps_the_wavelength(tmp_path):
     assert (workspace.get_wavelength(True, True), workspace.get_applied_calibration()) == before
 
 
-def test_failed_rereduction_leaves_no_record():
+def test_failed_rereduction_leaves_no_record(monkeypatch):
     """A re-reduction that fails part-way leaves its data with no calibration record, never the earlier one
     (#1141 review)"""
-    # Arrange
+    # Arrange - sub-run 1 is reduced again, then sub-run 2 fails
     reducer, workspace = _reducer(REFERENCE)
+    reduce_sub_run = reducer._reduction_manager.reduce_sub_run_diffraction
 
-    def fails(*args, **kwargs):
-        raise RuntimeError("sub-run 2 failed")
+    def fails_on_sub_run_2(workspace, sub_run, *args, **kwargs):
+        if sub_run == 2:
+            raise RuntimeError("sub-run 2 failed")
+        return reduce_sub_run(workspace, sub_run, *args, **kwargs)
 
-    reducer._reduction_manager.reduce_diffraction_data = fails
+    monkeypatch.setattr(reducer._reduction_manager, "reduce_sub_run_diffraction", fails_on_sub_run_2)
 
     # Act
     with pytest.raises(RuntimeError, match="sub-run 2 failed"):
