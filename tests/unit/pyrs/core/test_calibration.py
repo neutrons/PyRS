@@ -263,8 +263,17 @@ def test_stored_record_round_trips():
         (lambda d: d.update(wavelength=-1.0), "invalid"),
         (lambda d: d.update(status=json.loads("1e309")), "invalid"),  # JSON's 1e309 reads back as infinity
         (lambda d: d.update(l2=10**400), "invalid"),  # a JSON integer too large for a float
+        (lambda d: d.update(status=1.7), "whole number"),
     ],
-    ids=["tampered", "no-hash", "unknown-source", "invalid-value", "infinite-status", "huge-number"],
+    ids=[
+        "tampered",
+        "no-hash",
+        "unknown-source",
+        "invalid-value",
+        "infinite-status",
+        "huge-number",
+        "fractional-status",
+    ],
 )
 def test_corrupt_stored_record_raises(change, match):
     """A stored record that is not exactly what was written is corrupt, never read (#1141)"""
@@ -311,6 +320,8 @@ def test_differing_l2_raises():
     ids=["Si331", "Si511", "Si333"],
 )
 def test_monosetting_is_from_mrot(mrot, expected):
+    """The monochromator is identified from the `mrot` log, never from a wavelength: Si511 and Si333 share 1.452 A
+    and are still told apart (#1163 review)"""
     # Arrange
     workspace = make_minimal_HidraWorkspace(sub_runs=[1, 2])
     workspace.set_sample_log("mrot", np.array([1, 2]), np.array([mrot, mrot]))
@@ -325,6 +336,8 @@ def test_monosetting_is_from_mrot(mrot, expected):
     ids=["Si331-Si422", "Si333-Si511"],  # Si333 and Si511 share a nominal wavelength (#1141 review)
 )
 def test_differing_monochromators_raise(rotations):
+    """Sub-runs using different monochromators have no one nominal calibration, so they are refused: also Si333
+    against Si511, whose nominal wavelengths are the same (#1163 review)"""
     # Arrange
     workspace = make_minimal_HidraWorkspace(sub_runs=[1, 2])
     workspace.set_sample_log("mrot", np.array([1, 2]), np.array(rotations))
@@ -494,8 +507,8 @@ def test_reduction_l2_without_log_or_geometry_raises():
 
 @pytest.mark.parametrize(
     "key, stored_value",
-    [("error_Lambda", None), ("Status", None), ("Status", json.loads("1e309"))],
-    ids=["null-wavelength-error", "null-status", "infinite-status"],
+    [("error_Lambda", None), ("Status", None), ("Status", json.loads("1e309")), ("Status", 1.7)],
+    ids=["null-wavelength-error", "null-status", "infinite-status", "fractional-status"],
 )
 def test_unreadable_older_file_record_raises(key, stored_value):
     """An older record's value that cannot be read (NaN written as null, or 1e309) is refused as unstatable, so
@@ -507,4 +520,13 @@ def test_unreadable_older_file_record_raises(key, stored_value):
     with pytest.raises(ValueError, match="run.h5: recorded calibration cannot be read"):
         AppliedCalibration.from_reduction_record(
             _record("file", stored), workspace=_loaded_workspace(), where="run.h5"
+        )
+
+
+def test_fractional_status_raises():
+    """An optimizer exit code is whole: 1.7 is refused, never truncated to 1 (#1163 code review)"""
+    # Act / Assert
+    with pytest.raises(ValueError, match="calibration status must be a whole number, got 1.7"):
+        AppliedCalibration.from_shift(
+            SHIFT, ERROR, wavelength=1.5, wavelength_error=1e-5, l2=0.985, source=CalibrationSource.FILE, status=1.7
         )

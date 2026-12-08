@@ -169,15 +169,14 @@ class ReductionApp:
         -------
 
         """
+        # what a save writes beside the data (sub-runs, vanadium, instrument, settings) is kept as locals and stored
+        # only once the reduction succeeds: a failed reduction leaves the previous one's whole description (#1163)
         # Check inputs
         if (sub_runs is None) or (len(sub_runs) == 0):  # None or empty list
-            self._sub_runs = self._hydra_ws.get_sub_runs()
+            reduced_sub_runs = self._hydra_ws.get_sub_runs()
         else:
             # sort array to make sure the sub-run data are written into project files in increasing order
-            self._sub_runs = sorted(sub_runs)
-
-        # Record provenance for save_diffraction_data() to write out
-        self._van_file = van_file
+            reduced_sub_runs = sorted(sub_runs)
 
         # instrument file
         if instrument_file is not None:
@@ -196,21 +195,21 @@ class ReductionApp:
             calibration_file_io.calibration_format(calibration_file)
 
         # the instrument holds the calibration it applies; the project file is written from it (#1053)
-        self._instrument = HidraSetup(self._hydra_ws.get_instrument_setup())
+        instrument = HidraSetup(self._hydra_ws.get_instrument_setup())
         if calibration_file is not None:
-            self._instrument.load_calibration_file(calibration_file)
-            calibration_file_io.check_calibration_status(self._instrument.calibration_status)
-            geometry_calibration = self._instrument.geometry_shift
+            instrument.load_calibration_file(calibration_file)
+            calibration_file_io.check_calibration_status(instrument.calibration_status)
+            geometry_calibration = instrument.geometry_shift
         elif geometry_calibration is True:
-            self._instrument.use_workspace_calibration(self._hydra_ws, self._sub_runs)
+            instrument.use_workspace_calibration(self._hydra_ws, reduced_sub_runs)
         # END-IF
-        self._instrument.set_mask_record(self._hydra_ws.get_detector_mask_source())
+        instrument.set_mask_record(self._hydra_ws.get_detector_mask_source())
         # built (and so checked) before anything changes the workspace, its wavelength included: a calibration that
         # cannot be stated leaves the workspace as it was (#1141)
         applied = AppliedCalibration.from_instrument(
-            self._instrument,
-            l2=reduction_l2(self._hydra_ws, self._sub_runs),
-            mono=run_monosetting(self._hydra_ws, self._sub_runs),
+            instrument,
+            l2=reduction_l2(self._hydra_ws, reduced_sub_runs),
+            mono=run_monosetting(self._hydra_ws, reduced_sub_runs),
         )
         # Vanadium (loading it does not change the workspace)
         if van_file is not None:
@@ -225,7 +224,7 @@ class ReductionApp:
         # record rather than the earlier one (#1141)
         self._hydra_ws.clear_applied_calibration()
         if calibration_file is not None:
-            self._hydra_ws.set_wavelength(self._instrument.get_wavelength(None), True)
+            self._hydra_ws.set_wavelength(instrument.get_wavelength(None), True)
 
         self._reduction_manager.reduce_diffraction_data(
             self._session,
@@ -233,7 +232,7 @@ class ReductionApp:
             min_2theta=min_2theta,
             max_2theta=max_2theta,
             num_bins=num_bins,
-            sub_run_list=self._sub_runs,
+            sub_run_list=reduced_sub_runs,
             delta_2theta=delta_2theta,
             mask=mask,
             mask_id=mask_id,
@@ -259,6 +258,9 @@ class ReductionApp:
             "mask_id": mask_id,
             "extra_mask": _describe_extra_mask(mask, extra_mask),
         }
+        self._sub_runs = reduced_sub_runs
+        self._van_file = van_file
+        self._instrument = instrument
         self._hydra_ws.set_applied_calibration(applied)
 
     def plot_reduced_data(self, sub_run_number=None):
@@ -300,6 +302,7 @@ class ReductionApp:
 
         # Generate project file instance
         out_file = HidraProjectFile(file_name, mode)
+        save_failed = False
         try:
             # If it is a new file, the sample logs and other information shall be exported too
             if mode == HidraProjectFileMode.OVERWRITE:
@@ -322,6 +325,7 @@ class ReductionApp:
                     applied=applied,
                 )
             except BaseException as save_err:  # also an interrupt (Ctrl-C) part-way through the writes
+                save_failed = True
                 # the file's reduced data may be partly rewritten, so an earlier record no longer describes them
                 try:
                     out_file.clear_reduction_provenance()
@@ -331,5 +335,17 @@ class ReductionApp:
                         f"({clear_err!r}); do not use this file"
                     )
                 raise
+        except BaseException:
+            save_failed = True
+            raise
         finally:
-            out_file.close()  # also when a write fails, so the file is not left open for a retry
+            # also when a write fails, so the file is not left open for a retry; a failure to close must not hide
+            # the save's own error
+            try:
+                out_file.close()
+            except Exception as close_err:
+                if not save_failed:
+                    raise
+                Logger("ReductionApp").error(
+                    f"{file_name}: the failed save's file could not be closed ({close_err!r})"
+                )

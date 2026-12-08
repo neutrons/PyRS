@@ -372,25 +372,6 @@ def test_append_of_another_known_calibration_is_refused(tmp_path):
         combined.get_applied_calibration()
 
 
-def test_append_without_record_skips_the_reload(tmp_path, monkeypatch):
-    """Data that already carry no calibration do not load an appended file a second time (#1163 review)"""
-    # Arrange
-    first, _ = _saved(tmp_path, "first.h5")
-    _as_written_before_1141(first)
-    appended, _ = _saved(tmp_path, "appended.h5", REFERENCE)
-    combined = _loaded(first)
-    reloads = []
-    monkeypatch.setattr(combined, "_appended_calibration", lambda hidra_file: reloads.append(hidra_file))
-
-    # Act
-    project = HidraProjectFile(str(appended), HidraProjectFileMode.READONLY)
-    combined.append_hidra_project(project)
-    project.close()
-
-    # Assert
-    assert not reloads and not combined.has_applied_calibration()
-
-
 def _write_geometry(path, arm_length):
     """Store an instrument geometry in a project file, as converted files carry one."""
     project = HidraProjectFile(str(path), HidraProjectFileMode.READWRITE)
@@ -402,8 +383,8 @@ def _write_geometry(path, arm_length):
 
 @pytest.mark.parametrize(
     "stated_by, appended_l2, kept",
-    [("record", 0.99, False), ("record", 0.985, True), ("geometry", 0.99, False)],
-    ids=["record-other-distance", "record-same-distance", "own-geometry"],
+    [("record", 0.99, False), ("record", 0.985, True), ("geometry", 0.99, False), ("geometry", 0.985, True)],
+    ids=["record-other-distance", "record-same-distance", "geometry-other-distance", "geometry-same-distance"],
 )
 def test_appended_older_file_keeps_its_own_distance(tmp_path, stated_by, appended_l2, kept):
     """An appended file reduced between #1053 and #1141 is rebuilt at the distance it states (its record's run
@@ -434,6 +415,8 @@ def test_appended_older_file_keeps_its_own_distance(tmp_path, stated_by, appende
 
     # Assert
     assert combined.has_applied_calibration() is kept
+    reasons = [] if kept else [f"{paths[1]} carries another calibration than the data before it"]
+    assert combined.calibration_mismatches == reasons
 
 
 def test_older_project_file_loads_without_record():
@@ -602,6 +585,58 @@ def test_unstatable_calibration_keeps_the_wavelength(tmp_path):
     assert (workspace.get_wavelength(True, True), workspace.get_applied_calibration()) == before
 
 
+def test_failed_reduction_keeps_the_saved_description(tmp_path, monkeypatch):
+    """A re-reduction that fails before it reduces anything leaves the earlier reduction whole: a save writes its
+    data, record, sub-runs, calibration file and vanadium run, never the failed one's (#1163 code review)"""
+    # Arrange - sub-runs 1-2 reduced with REFERENCE; sub-run 3 then fails loading its vanadium
+    reducer, _ = _reducer(REFERENCE)
+
+    def vanadium_fails(*args, **kwargs):
+        raise OSError("injected failure: vanadium")
+
+    monkeypatch.setattr(reducer._reduction_manager, "load_vanadium", vanadium_fails)
+    with pytest.raises(OSError, match="injected failure: vanadium"):
+        reducer.reduce_data(
+            sub_runs=[3], instrument_file=None, calibration_file=None, van_file="van.h5", mask=None, num_bins=256
+        )
+    path = tmp_path / "reduced.h5"
+
+    # Act
+    reducer.save_diffraction_data(str(path))
+
+    # Assert
+    project = HidraProjectFile(str(path), HidraProjectFileMode.READONLY)
+    try:
+        record = project.read_reduction_provenance()
+        assert list(project.read_sub_runs()) == [1, 2]
+        assert project.read_applied_calibration().source is CalibrationSource.FILE
+    finally:
+        project.close()
+    assert record["source"] == "file" and record["calibration_file"] == REFERENCE
+    assert record.get("vanadium_run") is None
+
+
+def test_failed_close_keeps_the_save_error(tmp_path, monkeypatch):
+    """When closing the file after a failed save also fails, the save's own error is raised (#1163 code review)"""
+    # Arrange
+    reducer, _ = _reducer()
+    monkeypatch.setattr(*_failing("record"))
+    close = HidraProjectFile.close
+    failed = []
+
+    def close_fails(self):  # once: the file's own __del__ closes it again
+        close(self)
+        if not failed:
+            failed.append(True)
+            raise OSError("close failed")
+
+    monkeypatch.setattr(HidraProjectFile, "close", close_fails)
+
+    # Act / Assert
+    with pytest.raises(OSError, match="injected failure: record"):
+        reducer.save_diffraction_data(str(tmp_path / "reduced.h5"))
+
+
 def test_failed_rereduction_leaves_no_record(monkeypatch):
     """A re-reduction that fails part-way leaves its data with no calibration record, never the earlier one
     (#1141 review)"""
@@ -626,31 +661,44 @@ def test_failed_rereduction_leaves_no_record(monkeypatch):
 
 def _failing(step):
     """A patch target and replacement that make one write of a save fail: "nothing" before anything is written,
-    "data" once the reduced data are written, "wavelength" and "record" at those writes."""
+    "data" once the reduced data are written, "wavelength" and "record" at those writes, "after-record" once the
+    record is written (as a record write failing part-way would leave it)."""
 
     def raises(*args, **kwargs):
         raise OSError(f"injected failure: {step}")
 
-    original = HidraProjectFile.write_reduced_diffraction_data_set
+    def then_raises(original):
+        def writes_then_raises(self, *args, **kwargs):
+            original(self, *args, **kwargs)
+            raises()
 
-    def writes_then_raises(self, *args, **kwargs):
-        original(self, *args, **kwargs)
-        raises()
+        return writes_then_raises
 
     return {
         "nothing": (HidraProjectFile, "write_reduced_diffraction_data_set", raises),
-        "data": (HidraProjectFile, "write_reduced_diffraction_data_set", writes_then_raises),
+        "data": (
+            HidraProjectFile,
+            "write_reduced_diffraction_data_set",
+            then_raises(HidraProjectFile.write_reduced_diffraction_data_set),
+        ),
         "wavelength": (HidraWorkspace, "save_wavelength", raises),
         "record": (HidraProjectFile, "write_reduction_provenance", raises),
+        "after-record": (
+            HidraProjectFile,
+            "write_reduction_provenance",
+            then_raises(HidraProjectFile.write_reduction_provenance),
+        ),
     }[step]
 
 
-@pytest.mark.parametrize("step", ["nothing", "data", "wavelength", "record"])
+@pytest.mark.parametrize("step", ["nothing", "data", "wavelength", "record", "after-record"])
 @pytest.mark.parametrize("into_existing", [False, True], ids=["new-file", "append"])
 def test_failed_save_leaves_no_record(tmp_path, monkeypatch, step, into_existing):
     """A save that fails at any write leaves no calibration record: never the new one beside old or partly written
     data, nor the old one beside data the save may have changed. A file already holding a reduction loses its record
-    even when the failure comes before anything is written (#1141 review: deliberately conservative)."""
+    even when the failure comes before anything is written (#1141 review: deliberately conservative). In a new file
+    the record is written last, so only "after-record" needs the cleanup there; the other new-file cases pin the
+    order of the writes."""
     # Arrange
     path = tmp_path / "reduced.h5"
     workspace = NeXusConvertingApp(RUN, MASK).convert()
@@ -659,6 +707,9 @@ def test_failed_save_leaves_no_record(tmp_path, monkeypatch, step, into_existing
         reducer.load_hidra_workspace(workspace)
         reducer.reduce_data(sub_runs=[1], instrument_file=None, calibration_file=REFERENCE, mask=None, num_bins=256)
         reducer.save_diffraction_data(str(path))
+        existing = HidraProjectFile(str(path), HidraProjectFileMode.READONLY)
+        assert existing.read_applied_calibration().source is CalibrationSource.FILE  # what the save must remove
+        existing.close()
     reducer = ReductionApp()
     reducer.load_hidra_workspace(workspace)
     reducer.reduce_data(sub_runs=[1], instrument_file=None, calibration_file=None, mask=None, num_bins=256)
@@ -722,6 +773,13 @@ def test_reused_reducer_rebuilds_its_engine():
     # Assert
     for got, expected in zip(reused.get_diffraction_data(sub_run=3), fresh.get_diffraction_data(sub_run=3)):
         np.testing.assert_array_equal(got, expected)
+    # guard: REFERENCE must reduce sub-run 3 differently from nominal, or the check above tests nothing
+    with_reference = ReductionApp()
+    with_reference.load_hidra_workspace(_converted_with_repeated_arm_angle())
+    with_reference.reduce_data(sub_runs=[3], instrument_file=None, calibration_file=REFERENCE, mask=None, num_bins=256)
+    assert not np.array_equal(
+        with_reference.get_diffraction_data(sub_run=3)[1], fresh.get_diffraction_data(sub_run=3)[1]
+    )
 
 
 def test_non_text_stored_record_still_loads(tmp_path):

@@ -531,6 +531,31 @@ def test_tampered_applied_record_raises(tmp_path, calibrated):
     project.close()
 
 
+@pytest.mark.parametrize("data", [[1, 2, 3], ""], ids=["not-text", "empty"])
+def test_unparsable_applied_record_raises(tmp_path, calibrated, data):
+    """A stored record that is not JSON text is corrupt: ValueError, as for any corrupt record, so a loader that
+    reports corrupt records reports it (#1163 review, ekapadi R5)"""
+    # Arrange
+    path = tmp_path / "reduced.h5"
+    write(
+        path,
+        instrument=calibrated,
+        applied=AppliedCalibration.from_instrument(calibrated, l2=0.985, mono=MonoSetting.Si422),
+    )
+    with h5py.File(path, "a") as h5:
+        group = h5[f"{HidraConstants.INSTRUMENT}/{HidraConstants.CALIBRATION}"]
+        del group["applied_calibration_json"]
+        group.create_dataset("applied_calibration_json", data=data)
+    project = HidraProjectFile(str(path), HidraProjectFileMode.READONLY)
+
+    # Act / Assert
+    try:
+        with pytest.raises(ValueError, match="applied calibration record is not valid JSON"):
+            project.read_applied_calibration()
+    finally:
+        project.close()
+
+
 def test_hash_attribute_mismatch_raises(tmp_path, calibrated):
     """The record and its calibration_hash attribute must agree: either edited alone is a corrupt record"""
     # Arrange
@@ -575,9 +600,17 @@ def test_unstatable_workspace_wavelength_raises(wavelengths):
             {"source": "file", "calibration": SHIFT.convert_to_dict()},
             "source 'file' holds no calibration with a Status",
         ),
+        ({"source": "file", "calibration": "HB2B_CAL.json"}, "source 'file' holds no calibration with a Status"),
         ({"source": "workspace"}, "source 'workspace' holds no detector shift"),
+        ({"source": "workspace", "calibration": [0.0] * 7}, "source 'workspace' holds no detector shift"),
     ],
-    ids=["file-without-calibration", "file-without-status", "workspace-without-shift"],
+    ids=[
+        "file-without-calibration",
+        "file-without-status",
+        "file-calibration-not-a-dict",
+        "workspace-without-shift",
+        "workspace-shift-not-a-dict",
+    ],
 )
 def test_record_without_its_content_raises(record, match):
     """A restored record must hold what its source needs, refused naming the file (#1163 review, ekapadi R4)"""
