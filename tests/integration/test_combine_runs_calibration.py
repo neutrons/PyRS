@@ -2,6 +2,9 @@
 
 import shutil
 
+import h5py
+import numpy as np
+
 import pytest
 
 from pyrs.interface.combine_runs.combine_runs_model import CombineRunsModel
@@ -87,7 +90,7 @@ def test_combined_file_carries_applied_calibration(tmp_path):
 
     # Assert
     combined = model._hidra_ws.get_applied_calibration()
-    assert stored == combined and stored.source.value == "file"
+    assert stored.to_dict() == combined.to_dict() and stored.source.value == "file"
     assert stored_hash == combined.content_hash
 
 
@@ -113,6 +116,29 @@ def test_vanadium_difference_needs_approval(tmp_path):
     model.combine_project_files(paths, accept_reduction_differences=True)
     record = _exported(model, tmp_path)
     assert "vanadium_run" not in record and "approved by the user" in record["warning"]
+
+
+def test_same_record_at_another_distance_is_not_exported(tmp_path):
+    """Files whose records pass CombineRuns' check but were reduced at different distances combine for viewing:
+    the combined data carry no calibration, the warning names the file, and the export writes nothing (#1163 review,
+    ekapadi D7)"""
+    # Arrange - the same calibration record; L2 logs of 0.985 m and 0.99 m
+    paths = _copies(tmp_path, [dict(RECORD), dict(RECORD)])
+    for path, l2 in zip(paths, (0.985, 0.99)):
+        with h5py.File(path, "a") as h5:
+            logs = h5["raw data/logs"]
+            logs.create_dataset("L2", data=np.full(logs["sub-runs"].shape, l2))
+    model = CombineRunsModel()
+    out = tmp_path / "combined.h5"
+
+    # Act
+    model.combine_project_files(paths)
+
+    # Assert
+    assert model.warnings == [f"{paths[1]} carries another calibration than the data before it"]
+    with pytest.raises(RuntimeError, match="combines files whose calibrations differ"):
+        model.export_project_files(str(out))
+    assert not out.exists()
 
 
 def test_historic_files_are_combined_and_flagged(tmp_path):

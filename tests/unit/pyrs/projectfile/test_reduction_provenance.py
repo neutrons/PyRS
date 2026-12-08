@@ -5,7 +5,7 @@ import json
 import h5py
 import pytest
 
-from pyrs.core.calibration import UNKNOWN_ERROR, CalibrationSource, nominal_calibration
+from pyrs.core.calibration import UNKNOWN_ERROR, AppliedCalibration, CalibrationSource, nominal_calibration
 from pyrs.core.instrument_geometry import DENEXDetectorGeometry, DENEXDetectorShift, HidraSetup
 from pyrs.core.monosetting import MonoSetting
 from pyrs.dataobjects.constants import HidraConstants
@@ -155,7 +155,7 @@ def test_failed_write_raises_and_removes_what_was_written(tmp_path, monkeypatch,
 
     path = tmp_path / "reduced.h5"
     project = HidraProjectFile(str(path), HidraProjectFileMode.OVERWRITE)
-    applied = calibrated.applied_calibration(l2=0.985, mono=MonoSetting.Si422)
+    applied = AppliedCalibration.from_instrument(calibrated, l2=0.985, mono=MonoSetting.Si422)
     monkeypatch.setattr(h5py.Group, "create_dataset", failing)
 
     # Act
@@ -421,7 +421,7 @@ def test_missing_error_is_recorded_as_not_refined(tmp_path, file_format):
 def test_applied_calibration_from_a_file(calibrated):
     """The file's values, errors, wavelength and status, with the L2 reduction used (#1141)"""
     # Act
-    applied = calibrated.applied_calibration(l2=0.985, mono=MonoSetting.Si422)
+    applied = AppliedCalibration.from_instrument(calibrated, l2=0.985, mono=MonoSetting.Si422)
 
     # Assert
     assert applied.source is CalibrationSource.FILE and applied.status == 1
@@ -433,7 +433,7 @@ def test_applied_calibration_from_a_file(calibrated):
 def test_applied_calibration_without_a_file_is_nominal():
     """No calibration file: the nominal calibration of the run's monochromator (#1141)"""
     # Act
-    applied = HidraSetup(GEOMETRY).applied_calibration(l2=0.985, mono=MonoSetting.Si422)
+    applied = AppliedCalibration.from_instrument(HidraSetup(GEOMETRY), l2=0.985, mono=MonoSetting.Si422)
 
     # Assert
     assert applied.source is CalibrationSource.NONE
@@ -448,7 +448,7 @@ def test_applied_calibration_of_a_workspace_shift():
     instrument.use_workspace_calibration(workspace)
 
     # Act
-    applied = instrument.applied_calibration(l2=0.985, mono=MonoSetting.Si422)
+    applied = AppliedCalibration.from_instrument(instrument, l2=0.985, mono=MonoSetting.Si422)
 
     # Assert
     assert applied.source is CalibrationSource.WORKSPACE and applied.status is None
@@ -481,7 +481,7 @@ def test_applied_record_round_trips(tmp_path, calibrated):
     """The record and its hash are stored, and read back checked against the hash (#1141)"""
     # Arrange
     path = tmp_path / "reduced.h5"
-    applied = calibrated.applied_calibration(l2=0.985, mono=MonoSetting.Si422)
+    applied = AppliedCalibration.from_instrument(calibrated, l2=0.985, mono=MonoSetting.Si422)
 
     # Act
     write(path, instrument=calibrated, applied=applied)
@@ -490,7 +490,7 @@ def test_applied_record_round_trips(tmp_path, calibrated):
     project.close()
 
     # Assert
-    assert restored == applied
+    assert restored.to_dict() == applied.to_dict()
     with h5py.File(path, "r") as h5:
         stored_hash = h5[f"{HidraConstants.INSTRUMENT}/{HidraConstants.CALIBRATION}"].attrs["calibration_hash"]
     assert stored_hash == applied.content_hash
@@ -512,7 +512,11 @@ def test_file_without_applied_record_raises(tmp_path, calibrated):
 def test_tampered_applied_record_raises(tmp_path, calibrated):
     # Arrange
     path = tmp_path / "reduced.h5"
-    write(path, instrument=calibrated, applied=calibrated.applied_calibration(l2=0.985, mono=MonoSetting.Si422))
+    write(
+        path,
+        instrument=calibrated,
+        applied=AppliedCalibration.from_instrument(calibrated, l2=0.985, mono=MonoSetting.Si422),
+    )
     with h5py.File(path, "a") as h5:
         group = h5[f"{HidraConstants.INSTRUMENT}/{HidraConstants.CALIBRATION}"]
         stored = json.loads(group["applied_calibration_json"][()])
@@ -531,7 +535,11 @@ def test_hash_attribute_mismatch_raises(tmp_path, calibrated):
     """The record and its calibration_hash attribute must agree: either edited alone is a corrupt record"""
     # Arrange
     path = tmp_path / "reduced.h5"
-    write(path, instrument=calibrated, applied=calibrated.applied_calibration(l2=0.985, mono=MonoSetting.Si422))
+    write(
+        path,
+        instrument=calibrated,
+        applied=AppliedCalibration.from_instrument(calibrated, l2=0.985, mono=MonoSetting.Si422),
+    )
     with h5py.File(path, "a") as h5:
         h5[f"{HidraConstants.INSTRUMENT}/{HidraConstants.CALIBRATION}"].attrs["calibration_hash"] = "0" * 64
     project = HidraProjectFile(str(path), HidraProjectFileMode.READONLY)
@@ -540,3 +548,20 @@ def test_hash_attribute_mismatch_raises(tmp_path, calibrated):
     with pytest.raises(ValueError, match="calibration_hash attribute .* is not the record's"):
         project.read_applied_calibration()
     project.close()
+
+
+@pytest.mark.parametrize(
+    "wavelengths",
+    [{1: 1.486, 2: 1.486, 3: 1.49}, {1: float("nan"), 2: float("nan"), 3: float("nan")}],
+    ids=["differs", "not-finite"],
+)
+def test_unstatable_workspace_wavelength_raises(wavelengths):
+    """A workspace shift whose calibrated wavelength is not one finite value cannot be stated: refused, never
+    recorded as the nominal wavelength (#1163 review, ekapadi D5)"""
+    # Arrange
+    workspace = make_minimal_HidraWorkspace(sub_runs=[1, 2, 3])
+    workspace.set_wavelength(wavelengths, calibrated=True)
+
+    # Act / Assert
+    with pytest.raises(ValueError, match="calibrated wavelength is not one finite value"):
+        HidraSetup(GEOMETRY).use_workspace_calibration(workspace)

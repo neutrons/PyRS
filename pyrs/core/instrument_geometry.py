@@ -9,15 +9,14 @@ import hashlib
 import json
 import math
 import os
-from typing import TYPE_CHECKING
 
 from pyrs.core.calibration_source import CalibrationSource
-from pyrs.core.monosetting import MonoSetting
 from pyrs.utilities import checkdatatypes
 from pyrs.utilities.convertdatatypes import to_float, to_int
 
-if TYPE_CHECKING:  # pyrs.core.calibration imports this module
-    from pyrs.core.calibration import AppliedCalibration
+# the `lambda_source` of a workspace calibration whose workspace has no calibrated wavelength: reduction then uses
+# the nominal one; read back by pyrs.core.calibration to rebuild older records (#1141)
+NO_WORKSPACE_WAVELENGTH = "workspace has no calibrated wavelength: not recorded"
 
 
 class HidraSetup:
@@ -258,49 +257,6 @@ class HidraSetup:
             calibration["geometry"] = calibration_file_io.geometry_to_dict(self._calibration_geometry)
         return calibration
 
-    def applied_calibration(self, *, l2: float, mono: MonoSetting) -> "AppliedCalibration":
-        """The calibration this instrument applies, as a record with an identity (#1141).
-
-        Args:
-            l2: The sample-to-detector distance reduction used (m).
-            mono: The run's monochromator setting: the nominal calibration's wavelength, and the wavelength of a
-                workspace shift that carries no calibrated one.
-
-        Returns:
-            For source NONE, the nominal calibration. For FILE, the file's values, errors, wavelength and status.
-            For WORKSPACE, the shift with every error -2 (unknown) and status None, and the workspace's
-            calibrated wavelength with error -2, else the nominal wavelength with error -1.
-        """
-        # deferred: pyrs.core.calibration imports this module
-        from pyrs.core.calibration import DEFAULT_ERROR, UNKNOWN_ERROR, AppliedCalibration, nominal_calibration
-
-        if self._calibration_source is CalibrationSource.NONE:
-            return nominal_calibration(mono, l2=l2)
-        if self._calibration_source is CalibrationSource.FILE:
-            return AppliedCalibration.from_shift(
-                self._geometry_shift,
-                self._geometry_shift_error,
-                wavelength=self._calibrated_wave_length,
-                wavelength_error=self._wave_length_error,
-                l2=l2,
-                source=CalibrationSource.FILE,
-                status=self._calibration_status,
-            )
-        unknown = DENEXDetectorShift(*([UNKNOWN_ERROR] * 7))
-        if self._calibrated_wave_length is not None:
-            wavelength, wavelength_error = self._calibrated_wave_length, UNKNOWN_ERROR
-        else:
-            wavelength, wavelength_error = float(mono), DEFAULT_ERROR
-        return AppliedCalibration.from_shift(
-            self._geometry_shift,
-            unknown,
-            wavelength=wavelength,
-            wavelength_error=wavelength_error,
-            l2=l2,
-            source=CalibrationSource.WORKSPACE,
-            status=None,
-        )
-
     def calibration_record(self):
         """Everything about the applied calibration, for the project file (HidraProjectFile)."""
         record = {
@@ -388,14 +344,27 @@ def _file_sha256(path):
 
 
 def _calibrated_wavelength(workspace, sub_runs=None):
-    """The workspace's calibrated wavelength if every sub-run has the same one, and where it came from."""
+    """The workspace's calibrated wavelength, and where it came from; None when the workspace has none.
+
+    Raises:
+        ValueError: If the workspace has calibrated wavelengths that cannot be stated as one value: they differ
+            between the sub-runs, are not finite, or cannot be read (#1163 review). Recording the nominal
+            wavelength for them would state a wavelength the data were not processed with.
+    """
     sub_runs = list(sub_runs) if sub_runs is not None else list(workspace.get_sub_runs())
     try:
         values = {float(workspace.get_wavelength(True, True, sub_run=int(s))) for s in sub_runs}
-    except (KeyError, RuntimeError, TypeError, ValueError):
-        return None, "workspace has no calibrated wavelength: not recorded"
-    if len(values) != 1:
-        return None, "workspace calibrated wavelength differs between sub-runs: not recorded"
+    except RuntimeError:  # get_wavelength: the workspace has no calibrated wavelength
+        return None, NO_WORKSPACE_WAVELENGTH
+    except (KeyError, TypeError, ValueError) as unreadable:
+        raise ValueError(
+            f"the calibrated wavelength of the workspace's sub-runs {sub_runs} cannot be read: {unreadable!r}"
+        ) from None
+    if len(values) != 1 or not all(math.isfinite(value) for value in values):
+        raise ValueError(
+            f"the workspace's calibrated wavelength is not one finite value for sub-runs {sub_runs}: "
+            f"{sorted(values)}; its calibration cannot be stated"
+        )
     return values.pop(), "workspace calibrated wavelength"
 
 

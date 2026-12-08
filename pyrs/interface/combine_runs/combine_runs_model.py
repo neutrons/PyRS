@@ -51,7 +51,7 @@ class CombineRunsModel(QObject):
             _project.close()
 
         self._record = record
-        self.warnings = [record["warning"]] if record.get("warning") else []
+        self.warnings = ([record["warning"]] if record.get("warning") else []) + self._hidra_ws.calibration_mismatches
 
     def export_project_files(self, fileout: str) -> None:
         if is_nxstress_path(fileout):

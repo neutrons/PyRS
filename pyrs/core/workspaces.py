@@ -8,7 +8,7 @@ from pyrs.projectfile import HidraProjectFile  # type: ignore
 from pyrs.utilities import checkdatatypes
 from pyrs.utilities.convertdatatypes import to_int, to_text
 from pyrs.utilities.restorable_property import restores
-from typing import Any, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 
 _logger = logging.getLogger(__name__)
 
@@ -50,6 +50,8 @@ class HidraWorkspace:
         self._instrument_geometry_shift = None  # geometry shift: the request for the next reduction
         # the calibration applied to this workspace's reduced data (#1141): set by reduction or a project-file load
         self._applied_calibration: Optional[AppliedCalibration] = None
+        # why combining files left the data without one: the files that broke it (#1163 review)
+        self._calibration_mismatches: List[str] = []
 
         # sample logs
         self._sample_logs = SampleLogs()  # sample logs: [log name, sub run] = value
@@ -608,6 +610,7 @@ class HidraWorkspace:
 
         # last: a record rebuilt from an older file needs the sample logs and geometry loaded above
         self._applied_calibration = self._read_applied_calibration(hidra_file)
+        self._calibration_mismatches = []
 
     def append_hidra_project(self, hidra_file):
         """
@@ -631,16 +634,16 @@ class HidraWorkspace:
         # load sample logs
         self._append_sample_logs(hidra_file)
 
-        # the combined data carry one calibration only if every file carries the same (#1141); #1140 refuses
-        appended = self._appended_calibration(hidra_file)
-        if self._applied_calibration is not None and (
-            appended is None or not appended.same_calibration_as(self._applied_calibration)
-        ):
-            self._log.warning(
-                f"{hidra_file.name} does not carry the calibration of the data before it; the combined data "
-                "record no applied calibration"
-            )
-            self._applied_calibration = None
+        # the combined data carry one calibration only if every file carries the same (#1141); #1140 refuses.
+        # Read only while the data before it still carry one: it is a second load of the file.
+        if self._applied_calibration is not None:
+            appended = self._appended_calibration(hidra_file)
+            if appended is None or not appended.same_calibration_as(self._applied_calibration):
+                carries = "no known calibration" if appended is None else "another calibration"
+                reason = f"{hidra_file.name} carries {carries} than the data before it"
+                self._log.warning(f"{reason}; the combined data record no applied calibration")
+                self._calibration_mismatches.append(reason)
+                self._applied_calibration = None
 
         # # load masks
         # self._load_masks(hidra_file)
@@ -961,11 +964,14 @@ class HidraWorkspace:
             self._log.warning(f"{hidra_file.name}: the applied calibration cannot be rebuilt: {unusable!r}")
             return None
 
-    def _appended_calibration(self, hidra_file) -> Optional[AppliedCalibration]:
-        """The calibration an appended project file's data carry, from that file alone (#1141).
+    def _appended_calibration(self, hidra_file: HidraProjectFile) -> Optional[AppliedCalibration]:
+        """The calibration an appended project file's data carry, read from that file alone.
 
         An older file's record is rebuilt from its own sub-runs' logs and its own geometry: the combined workspace
         holds the first file's geometry, which would give the appended file the first file's distance.
+
+        Returns:
+            The record, or None when the file carries no known calibration.
         """
         alone = HidraWorkspace(f"{self._name} (appended {hidra_file.name})")
         alone.load_hidra_project(hidra_file, load_raw_counts=False, load_reduced_diffraction=False)
@@ -985,9 +991,18 @@ class HidraWorkspace:
         self._applied_calibration = calibration
 
     def clear_applied_calibration(self) -> None:
-        """Forget the applied calibration (#1141): a reduction calls it before it changes the reduced data, so data
-        a failed reduction leaves behind carry no calibration rather than the earlier one."""
+        """Forget the applied calibration.
+
+        A reduction calls it before it changes the reduced data, so data a failed reduction leaves behind carry no
+        calibration rather than the earlier one (#1141).
+        """
         self._applied_calibration = None
+        self._calibration_mismatches = []
+
+    @property
+    def calibration_mismatches(self) -> List[str]:
+        """The appended files that left combined data without a calibration, and why (a copy; empty if none)."""
+        return list(self._calibration_mismatches)
 
     def has_applied_calibration(self) -> bool:
         """Whether the calibration applied to this workspace's reduced data is known (#1141)."""
@@ -1004,6 +1019,12 @@ class HidraWorkspace:
         """
         if self._applied_calibration is None:
             origin = f" (from {self._project_file_name})" if self._project_file_name else ""
+            if self._calibration_mismatches:
+                raise RuntimeError(
+                    f"workspace {self._name!r}{origin} has no applied calibration: it combines files whose "
+                    f"calibrations differ ({'; '.join(self._calibration_mismatches)}); data with different "
+                    "calibrations cannot be saved or analysed as one"
+                )
             raise RuntimeError(
                 f"workspace {self._name!r}{origin} has no applied calibration: it was neither reduced in this session "
                 "nor loaded with a calibration record (reduced before #1053, or without a calibration file before "

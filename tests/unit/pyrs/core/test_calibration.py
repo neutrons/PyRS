@@ -18,7 +18,7 @@ from pyrs.core.calibration import (
     run_monosetting,
     stated_l2,
 )
-from pyrs.core.instrument_geometry import DENEXDetectorShift
+from pyrs.core.instrument_geometry import NO_WORKSPACE_WAVELENGTH, DENEXDetectorShift
 from pyrs.core.monosetting import MonoSetting
 from pyrs.core.workspaces import HidraWorkspace
 from pyrs.utilities.calibration_file_io import calibration_to_dict
@@ -52,6 +52,31 @@ def test_hash_ignores_source_and_status():
     # Assert
     assert in_session.content_hash == from_file.content_hash
     assert in_session.same_calibration_as(from_file)
+
+
+def test_negative_zero_is_zero():
+    """-0.0 and 0.0 are the same number, so the same calibration, although their bytes differ (#1163 review)"""
+    # Arrange
+    positive = _refined(values=(0.0,) * 7)
+
+    # Act
+    negative = _refined(values=(-0.0,) * 7)
+
+    # Assert
+    assert negative.same_calibration_as(positive) and negative.to_dict() == positive.to_dict()
+
+
+def test_equality_is_identity():
+    """Records are compared by same_calibration_as alone: `==` does not decide it either way (#1163 review)"""
+    # Arrange
+    calibration = _refined()
+
+    # Act
+    other = _refined(source=CalibrationSource.WORKSPACE, status=None)
+
+    # Assert
+    assert calibration == calibration and calibration != _refined()
+    assert other != calibration and other.same_calibration_as(calibration)
 
 
 def test_hash_format_is_fixed():
@@ -225,7 +250,7 @@ def test_stored_record_round_trips():
     restored = AppliedCalibration.from_dict(calibration.to_dict(), where="run.h5")
 
     # Assert
-    assert restored == calibration
+    assert restored.to_dict() == calibration.to_dict()
 
 
 @pytest.mark.parametrize(
@@ -359,16 +384,19 @@ def test_rebuilt_file_record_keeps_values():
 @pytest.mark.parametrize(
     "stored_lambda, expected",
     [(1.55, (1.55, UNKNOWN_ERROR)), (float("nan"), (float(MonoSetting.Si511), DEFAULT_ERROR))],
-    ids=["lambda", "nan"],
+    ids=["lambda", "none-in-workspace"],
 )
 def test_rebuilt_workspace_record_has_unknown_errors(stored_lambda, expected):
-    """A #1053 workspace shift: its values, errors -2, and its wavelength if it stored one"""
+    """A #1053 workspace shift: its values, errors -2, and its wavelength if it stored one; the nominal one only
+    when the record states the workspace had none"""
     # Arrange
     stored = dict(SHIFT.convert_to_dict(), Lambda=stored_lambda)
 
     # Act
     rebuilt = AppliedCalibration.from_reduction_record(
-        _record("workspace", stored), workspace=_loaded_workspace(), where="run.h5"
+        _record("workspace", stored, lambda_source=NO_WORKSPACE_WAVELENGTH),
+        workspace=_loaded_workspace(),
+        where="run.h5",
     )
 
     # Assert
@@ -376,6 +404,20 @@ def test_rebuilt_workspace_record_has_unknown_errors(stored_lambda, expected):
     assert rebuilt.shift.convert_to_dict() == SHIFT.convert_to_dict()
     assert rebuilt.errors == (UNKNOWN_ERROR,) * 7
     assert (rebuilt.wavelength, rebuilt.wavelength_error) == expected
+
+
+def test_rebuilt_unstated_workspace_wavelength_raises():
+    """A #1053 workspace shift whose wavelength was not recorded because it differed between sub-runs cannot be
+    stated: never rebuilt with the nominal wavelength (#1163 review, ekapadi D5)"""
+    # Arrange
+    stored = dict(SHIFT.convert_to_dict(), Lambda=None)
+    record = _record(
+        "workspace", stored, lambda_source="workspace calibrated wavelength differs between sub-runs: not recorded"
+    )
+
+    # Act / Assert
+    with pytest.raises(ValueError, match="run.h5: the workspace calibration's wavelength was not recorded"):
+        AppliedCalibration.from_reduction_record(record, workspace=_loaded_workspace(), where="run.h5")
 
 
 @pytest.mark.parametrize(

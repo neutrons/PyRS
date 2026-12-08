@@ -311,7 +311,7 @@ def test_saved_calibration_reloads(tmp_path, calibration_file):
     loaded = _loaded(path)
 
     # Assert
-    assert loaded.get_applied_calibration() == reduced.get_applied_calibration()
+    assert loaded.get_applied_calibration().to_dict() == reduced.get_applied_calibration().to_dict()
 
 
 @pytest.mark.parametrize(
@@ -340,7 +340,55 @@ def test_append_keeps_only_a_shared_calibration(tmp_path, first, appended, kept)
     # Assert
     assert combined.has_applied_calibration() is kept
     if kept:
-        assert combined.get_applied_calibration() == expected
+        assert combined.get_applied_calibration().to_dict() == expected.to_dict()
+
+
+def _shifted_reference(tmp_path):
+    """REFERENCE with Shift_x moved by 0.1 mm: another known calibration."""
+    shift, error, wavelength, wavelength_error, status = read_calibration_json_file(REFERENCE)
+    shift.center_shift_x += 1e-4
+    path = tmp_path / "HB2B_CAL_shifted.json"
+    write_calibration_to_json(shift, error, wavelength, wavelength_error, status, str(path))
+    return str(path)
+
+
+def test_append_of_another_known_calibration_is_refused(tmp_path):
+    """Two files with different known calibrations combine for viewing, but the combined data carry none, and the
+    refusal names the file that broke it rather than saying "reduce again" (#1163 review, ekapadi D7 and D10)"""
+    # Arrange
+    first, _ = _saved(tmp_path, "first.h5", REFERENCE)
+    appended, _ = _saved(tmp_path, "appended.h5", _shifted_reference(tmp_path))
+    combined = _loaded(first)
+
+    # Act
+    project = HidraProjectFile(str(appended), HidraProjectFileMode.READONLY)
+    combined.append_hidra_project(project)
+    project.close()
+
+    # Assert
+    assert not combined.has_applied_calibration()
+    assert combined.calibration_mismatches == [f"{appended} carries another calibration than the data before it"]
+    with pytest.raises(RuntimeError, match="combines files whose calibrations differ"):
+        combined.get_applied_calibration()
+
+
+def test_append_without_record_skips_the_reload(tmp_path, monkeypatch):
+    """Data that already carry no calibration do not load an appended file a second time (#1163 review)"""
+    # Arrange
+    first, _ = _saved(tmp_path, "first.h5")
+    _as_written_before_1141(first)
+    appended, _ = _saved(tmp_path, "appended.h5", REFERENCE)
+    combined = _loaded(first)
+    reloads = []
+    monkeypatch.setattr(combined, "_appended_calibration", lambda hidra_file: reloads.append(hidra_file))
+
+    # Act
+    project = HidraProjectFile(str(appended), HidraProjectFileMode.READONLY)
+    combined.append_hidra_project(project)
+    project.close()
+
+    # Assert
+    assert not reloads and not combined.has_applied_calibration()
 
 
 def test_appended_older_file_keeps_its_own_distance(tmp_path):

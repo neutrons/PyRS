@@ -1,7 +1,7 @@
 from pyrs.core import reduction_manager
 from pyrs.core import mask_util
 from pyrs.core.instrument_geometry import HidraSetup
-from pyrs.core.calibration import reduction_l2, run_monosetting
+from pyrs.core.calibration import AppliedCalibration, reduction_l2, run_monosetting
 from pyrs.projectfile import HidraProjectFile, HidraProjectFileMode  # type: ignore
 from pyrs.utilities import calibration_file_io
 from matplotlib import pyplot as plt
@@ -207,8 +207,10 @@ class ReductionApp:
         self._instrument.set_mask_record(self._hydra_ws.get_detector_mask_source())
         # built (and so checked) before anything changes the workspace, its wavelength included: a calibration that
         # cannot be stated leaves the workspace as it was (#1141)
-        applied = self._instrument.applied_calibration(
-            l2=reduction_l2(self._hydra_ws, self._sub_runs), mono=run_monosetting(self._hydra_ws, self._sub_runs)
+        applied = AppliedCalibration.from_instrument(
+            self._instrument,
+            l2=reduction_l2(self._hydra_ws, self._sub_runs),
+            mono=run_monosetting(self._hydra_ws, self._sub_runs),
         )
         # from here the workspace changes; a reduction that fails part-way must leave its data with no calibration
         # record rather than the earlier one (#1141)

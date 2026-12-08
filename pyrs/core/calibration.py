@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING, Any, Dict, Iterable, Mapping, Optional, Tuple
 
 from pyrs.core.calibration_source import CalibrationSource
 from pyrs.core.detector_model import from_shift, to_shift
-from pyrs.core.instrument_geometry import DENEXDetectorShift
+from pyrs.core.instrument_geometry import NO_WORKSPACE_WAVELENGTH, DENEXDetectorShift, HidraSetup
 from pyrs.core.monosetting import MonoSetting
 from pyrs.utilities.calibration_file_io import calibration_from_dict
 
@@ -63,12 +63,14 @@ def _check_error(name: str, error: float) -> None:
         raise ValueError(f"{name} error must be >= 0, -1 (not refined) or -2 (unknown), got {error}")
 
 
-@dataclass(frozen=True)
+# eq=False: whether two records are the same calibration is decided by their hashes alone
+# (:meth:`same_calibration_as`); a field-by-field `==` would also compare where they came from (#1163 review)
+@dataclass(frozen=True, eq=False)
 class AppliedCalibration:
     """The calibration a reduction applied: what it is (its values, hashed) and where it came from.
 
-    Build it with :meth:`from_shift` or :func:`nominal_calibration`. It cannot change once built, so its hash
-    cannot go stale.
+    Build it with :meth:`from_shift`, :meth:`from_instrument` or :func:`nominal_calibration`. It cannot change once
+    built, so its hash cannot go stale. Compare two with :meth:`same_calibration_as`; ``==`` is identity.
 
     Attributes:
         values: Shift_x, Shift_y, Shift_z, Rot_x, Rot_y, Rot_z, TTH_0 (m and degrees).
@@ -94,6 +96,8 @@ class AppliedCalibration:
         for name, sequence in (("values", self.values), ("errors", self.errors)):
             if len(sequence) != _N_PARAMETERS:
                 raise ValueError(f"{name} must hold {_N_PARAMETERS} numbers, got {len(sequence)}")
+            # -0.0 and 0.0 are the same number but not the same bytes: hashed as 0.0 (adding 0.0 turns -0.0 into it)
+            object.__setattr__(self, name, tuple(float(number) + 0.0 for number in sequence))
         for value in self.values:
             if not math.isfinite(value):
                 raise ValueError(f"calibration values must be finite, got {self.values}")
@@ -156,6 +160,51 @@ class AppliedCalibration:
             l2=float(l2),
             source=source,
             status=None if status is None else int(status),
+        )
+
+    @classmethod
+    def from_instrument(cls, instrument: HidraSetup, *, l2: float, mono: MonoSetting) -> "AppliedCalibration":
+        """The calibration an instrument applies (``HidraSetup``, as reduction set it up).
+
+        Args:
+            instrument: The instrument, with the calibration file or workspace shift it applies, if any.
+            l2: The sample-to-detector distance reduction used (m).
+            mono: The run's monochromator setting: the nominal calibration's wavelength, and the wavelength of a
+                workspace shift whose workspace has no calibrated one.
+
+        Returns:
+            For source NONE, the nominal calibration. For FILE, the file's values, errors, wavelength and status.
+            For WORKSPACE, the shift with every error -2 (unknown) and status None, and the wavelength of
+            :func:`_workspace_wavelength`.
+
+        Raises:
+            TypeError: If `instrument` is not a HidraSetup.
+            ValueError: If a value breaks the record's rules (see the class).
+        """
+        if not isinstance(instrument, HidraSetup):
+            raise TypeError(f"instrument must be a HidraSetup, got {type(instrument).__name__}")
+        source = instrument.calibration_source
+        if source is CalibrationSource.NONE:
+            return nominal_calibration(mono, l2=l2)
+        if source is CalibrationSource.FILE:
+            return cls.from_shift(
+                instrument.geometry_shift,
+                instrument.geometry_shift_error,
+                wavelength=instrument.get_wavelength(None),
+                wavelength_error=instrument.wavelength_error,
+                l2=l2,
+                source=source,
+                status=instrument.calibration_status,
+            )
+        wavelength, wavelength_error = _workspace_wavelength(instrument.get_wavelength(None), mono)
+        return cls.from_shift(
+            instrument.geometry_shift,
+            DENEXDetectorShift(*([UNKNOWN_ERROR] * _N_PARAMETERS)),
+            wavelength=wavelength,
+            wavelength_error=wavelength_error,
+            l2=l2,
+            source=source,
+            status=None,
         )
 
     @property
@@ -287,11 +336,20 @@ class AppliedCalibration:
             values = tuple(float(calibration[key]) for key in _PARAMETER_KEYS)
         except (KeyError, TypeError, ValueError, OverflowError) as unusable:
             raise ValueError(f"{where}: recorded workspace shift cannot be read: {unusable!r}") from None
-        stored_wavelength = calibration.get("Lambda")
-        if stored_wavelength is not None and math.isfinite(float(stored_wavelength)):
-            wavelength, wavelength_error = float(stored_wavelength), UNKNOWN_ERROR
-        else:
-            wavelength, wavelength_error = float(mono), DEFAULT_ERROR
+        try:
+            stored_wavelength = None if calibration.get("Lambda") is None else float(calibration["Lambda"])
+        except (TypeError, ValueError, OverflowError) as unusable:
+            raise ValueError(f"{where}: recorded workspace wavelength cannot be read: {unusable!r}") from None
+        if stored_wavelength is None or not math.isfinite(stored_wavelength):
+            # no wavelength stored: the nominal one only if the workspace had none, as the record states;
+            # otherwise (it differed between sub-runs, or could not be read) the calibration cannot be stated
+            if record.get("lambda_source") != NO_WORKSPACE_WAVELENGTH:
+                raise ValueError(
+                    f"{where}: the workspace calibration's wavelength was not recorded "
+                    f"({record.get('lambda_source')!r}); its calibration cannot be stated (reduce it again)"
+                )
+            stored_wavelength = None
+        wavelength, wavelength_error = _workspace_wavelength(stored_wavelength, mono)
         return cls(
             values=values,
             errors=(UNKNOWN_ERROR,) * _N_PARAMETERS,
@@ -311,6 +369,15 @@ class AppliedCalibration:
         if not isinstance(other, AppliedCalibration):
             raise TypeError(f"other must be an AppliedCalibration, got {type(other).__name__}")
         return self.content_hash == other.content_hash
+
+
+def _workspace_wavelength(calibrated: Optional[float], mono: MonoSetting) -> Tuple[float, float]:
+    """The wavelength and error of a workspace calibration: its calibrated wavelength with error -2 (unknown), or
+    the nominal one with error -1 when the workspace has none. One rule for reduction and for rebuilt records, so
+    the same data never get two hashes."""
+    if calibrated is None:
+        return float(mono), DEFAULT_ERROR
+    return float(calibrated), UNKNOWN_ERROR
 
 
 def nominal_calibration(mono: MonoSetting, *, l2: float) -> AppliedCalibration:
