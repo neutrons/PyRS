@@ -3875,6 +3875,11 @@ callers never compare shift components, rotations, 2θ₀, wavelength or errors 
 - **Review of #1163 (2026-12-08), further rules:**
   - **A reduction builds its record before it changes the workspace**, and clears the workspace's record once it
     starts changing it: a failed reduction leaves no record, never an earlier one or a new wavelength under it.
+    What a save writes beside the data (sub-runs, vanadium run, instrument and calibration file, settings) is
+    stored on the `ReductionApp` only once the reduction succeeds, so a reduction that fails before it changes
+    the workspace leaves the earlier reduction whole. A failure to close the file after a failed save is reported;
+    the save's own error is raised.
+  - **An optimizer status must be a whole number**: `AppliedCalibration` refuses 1.7 rather than truncating it.
   - **The reduction engine is reused only for the 2θ and L2 it was built for**, within one `reduce_diffraction_data`
     call. A `ReductionApp` reducing again (another calibration, same arm angle) used to reuse the earlier engine.
   - **A workspace calibration's wavelength must be statable**: its calibrated wavelength if every sub-run has the
