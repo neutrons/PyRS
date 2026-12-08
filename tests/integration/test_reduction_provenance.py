@@ -503,3 +503,43 @@ def test_differing_l2_stops_before_reducing(monkeypatch):
     with pytest.raises(RuntimeError, match=r"L2\) differs"):
         reducer.reduce_data(sub_runs=[1, 2], instrument_file=None, calibration_file=None, mask=None, num_bins=256)
     assert not reduced and not workspace.has_applied_calibration()
+
+
+def test_unstatable_calibration_keeps_the_wavelength(tmp_path):
+    """A calibration whose record cannot be built leaves the workspace as it was, wavelength included: the earlier
+    reduction's data, record and wavelength still agree (#1141 review)"""
+    # Arrange - reduced with REFERENCE, then a file with another wavelength and an invalid error
+    reducer, workspace = _reducer(REFERENCE)
+    before = (workspace.get_wavelength(True, True), workspace.get_applied_calibration())
+    shift, error, wavelength, wavelength_error, status = read_calibration_json_file(REFERENCE)
+    error.center_shift_x = -0.5
+    calibration = tmp_path / "HB2B_CAL_bad.json"
+    write_calibration_to_json(shift, error, float(wavelength) + 0.1, wavelength_error, status, str(calibration))
+
+    # Act
+    with pytest.raises(ValueError, match="calibration error must be"):
+        reducer.reduce_data(
+            sub_runs=[1, 2], instrument_file=None, calibration_file=str(calibration), mask=None, num_bins=256
+        )
+
+    # Assert
+    assert (workspace.get_wavelength(True, True), workspace.get_applied_calibration()) == before
+
+
+def test_failed_rereduction_leaves_no_record():
+    """A re-reduction that fails part-way leaves its data with no calibration record, never the earlier one
+    (#1141 review)"""
+    # Arrange
+    reducer, workspace = _reducer(REFERENCE)
+
+    def fails(*args, **kwargs):
+        raise RuntimeError("sub-run 2 failed")
+
+    reducer._reduction_manager.reduce_diffraction_data = fails
+
+    # Act
+    with pytest.raises(RuntimeError, match="sub-run 2 failed"):
+        reducer.reduce_data(sub_runs=[1, 2], instrument_file=None, calibration_file=None, mask=None, num_bins=256)
+
+    # Assert
+    assert not workspace.has_applied_calibration()

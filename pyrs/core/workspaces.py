@@ -973,6 +973,11 @@ class HidraWorkspace:
             raise TypeError(f"calibration must be an AppliedCalibration, got {type(calibration).__name__}")
         self._applied_calibration = calibration
 
+    def clear_applied_calibration(self) -> None:
+        """Forget the applied calibration (#1141): a reduction calls it before it changes the reduced data, so data
+        a failed reduction leaves behind carry no calibration rather than the earlier one."""
+        self._applied_calibration = None
+
     def has_applied_calibration(self) -> bool:
         """Whether the calibration applied to this workspace's reduced data is known (#1141)."""
         return self._applied_calibration is not None

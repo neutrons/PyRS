@@ -211,17 +211,20 @@ class ReductionApp:
             self._instrument.load_calibration_file(calibration_file)
             calibration_file_io.check_calibration_status(self._instrument.calibration_status)
             geometry_calibration = self._instrument.geometry_shift
-            self._hydra_ws.set_wavelength(self._instrument.get_wavelength(None), True)
         elif geometry_calibration is True:
             self._instrument.use_workspace_calibration(self._hydra_ws, self._sub_runs)
         # END-IF
         self._instrument.set_mask_record(self._hydra_ws.get_detector_mask_source())
-        # what the record will say was applied, checked before the reduction runs (#1141)
-        # built (and checked) before the reduction changes the workspace: a calibration that cannot be stated must
-        # not leave new reduced data labelled with an earlier calibration
+        # built (and so checked) before anything changes the workspace, its wavelength included: a calibration that
+        # cannot be stated leaves the workspace as it was (#1141)
         applied = self._instrument.applied_calibration(
             l2=reduction_l2(self._hydra_ws, self._sub_runs), mono=run_monosetting(self._hydra_ws, self._sub_runs)
         )
+        # from here the workspace changes; a reduction that fails part-way must leave its data with no calibration
+        # record rather than the earlier one (#1141)
+        self._hydra_ws.clear_applied_calibration()
+        if calibration_file is not None:
+            self._hydra_ws.set_wavelength(self._instrument.get_wavelength(None), True)
 
         # Vanadium
         if van_file is not None:
