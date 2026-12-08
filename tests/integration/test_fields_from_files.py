@@ -18,6 +18,7 @@ import pytest
 # PyRs libraries
 from pyrs.core.peak_profile_utility import EFFECTIVE_PEAK_PARAMETERS, get_parameter_dtype
 from pyrs.core.workspaces import HidraWorkspace
+from pyrs.projectfile import HidraProjectFile  # type: ignore
 from pyrs.dataobjects.constants import DEFAULT_POINT_RESOLUTION
 from pyrs.dataobjects.fields import (
     StrainField,
@@ -450,9 +451,25 @@ def test_stress_field_select_invalid_direction(hb2b_1320_project: str) -> None:
 
 
 @pytest.mark.integration
-def test_strain_field_without_calibration_record_raises(test_data_dir: str) -> None:
+def test_strain_field_without_calibration_record_raises(test_data_dir: str, monkeypatch) -> None:
     """Stress/strain analysis refuses a project file whose data carry no known calibration (#1141): the historic
-    HB2B_1320.h5 was reduced before #1053"""
-    # Act / Assert
-    with pytest.raises(RuntimeError, match="HB2B_1320.h5.*has no applied calibration.*reduce the data again"):
+    HB2B_1320.h5 was reduced before #1053. The file it opened is closed before the refusal leaves (#1163 review)."""
+    # Arrange
+    closed = []
+    close = HidraProjectFile.close
+
+    def recording_close(self: HidraProjectFile) -> None:
+        closed.append(self.name)
+        close(self)
+
+    monkeypatch.setattr(HidraProjectFile, "close", recording_close)
+
+    # Act - checked while the refusal is held: its frames keep the file object alive, so only an explicit close
+    # (not garbage collection) can have closed it
+    with pytest.raises(RuntimeError, match="HB2B_1320.h5.*has no applied calibration.*reduce the data again") as err:
         StrainField(os.path.join(test_data_dir, "HB2B_1320.h5"), peak_tag="peak0")
+    closed_while_raised = list(closed)
+
+    # Assert
+    assert err.tb is not None
+    assert [os.path.basename(name) for name in closed_while_raised] == ["HB2B_1320.h5"]

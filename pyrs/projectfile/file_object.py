@@ -1711,6 +1711,16 @@ class HidraProjectFile:
         # Check input
         checkdatatypes.check_numpy_arrays("Two theta vector", [two_theta_array], 2, False)
         checkdatatypes.check_dict("Diffraction data set", diff_data_set)
+        # every pattern checked before anything is written: a mismatch found part-way used to leave the file
+        # with the new 2theta axis beside its old patterns (#1163 review)
+        for mask_id, diff_data_matrix_i in diff_data_set.items():
+            checkdatatypes.check_numpy_arrays("Diffraction data (matrix)", [diff_data_matrix_i], None, False)
+            if two_theta_array.shape != diff_data_matrix_i.shape:
+                raise RuntimeError(
+                    "Length of 2theta vector ({}) is different from intensities ({}) of mask {}".format(
+                        two_theta_array.shape, diff_data_matrix_i.shape, mask_id
+                    )
+                )
 
         # Retrieve diffraction group
         diff_group = self._project_h5[HidraConstants.REDUCED_DATA]
@@ -1751,14 +1761,6 @@ class HidraProjectFile:
             # Get data
             diff_data_matrix_i = diff_data_set[mask_id]
             self._log.information("Mask {} data set shape: {}".format(mask_id, diff_data_matrix_i.shape))
-            # Check
-            checkdatatypes.check_numpy_arrays("Diffraction data (matrix)", [diff_data_matrix_i], None, False)
-            if two_theta_array.shape != diff_data_matrix_i.shape:
-                raise RuntimeError(
-                    "Length of 2theta vector ({}) is different from intensities ({})".format(
-                        two_theta_array.shape, diff_data_matrix_i.shape
-                    )
-                )
             # Set name for default mask
             if mask_id is None:
                 data_name = HidraConstants.REDUCED_MAIN
