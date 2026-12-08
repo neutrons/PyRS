@@ -54,7 +54,15 @@ __all__ = [
 
 DEFAULT_ERROR = -1.0  # not refined (or held): the nominal calibration's errors
 UNKNOWN_ERROR = -2.0  # refined, but the error could not be determined or was lost
-_PARAMETER_KEYS = ("Shift_x", "Shift_y", "Shift_z", "Rot_x", "Rot_y", "Rot_z", "TTH_0")  # the calibration JSON's
+_PARAMETER_KEYS = (
+    "Shift_x",
+    "Shift_y",
+    "Shift_z",
+    "Rot_x",
+    "Rot_y",
+    "Rot_z",
+    "TTH_0",
+)  # key names in calibration JSON
 _N_PARAMETERS = len(_PARAMETER_KEYS)
 
 
@@ -303,14 +311,16 @@ class AppliedCalibration:
 
         Raises:
             ValueError: If the source is missing, not a member (e.g. ``"unknown"``) or ``"none"``, the record holds
-                no usable calibration, or the file states no distance: the calibration cannot be stated.
-            RuntimeError: As :func:`run_monosetting`.
+                no usable calibration or wavelength, the file states no distance, or an `mrot` angle matches no
+                monochromator: the calibration cannot be stated.
+            RuntimeError: If the distances the file states differ (:func:`stated_l2`), or its sub-runs have no
+                `mrot` log or use different monochromators (:func:`run_monosetting`).
         """
         source = CalibrationSource.from_stored(record.get("source"), where=where)
         if source is CalibrationSource.NONE:
             raise ValueError(
-                f"{where}: reduced without a calibration file before #1141; its calibration is not rebuilt (reduce it "
-                "again)"
+                f"{where}: reduced without a calibration file by a PyRS 3.0 development version, which did not record "
+                "the distance; its calibration is not rebuilt (reduce it again)"
             )
         calibration = record.get("calibration")
         if not isinstance(calibration, dict):
@@ -321,8 +331,9 @@ class AppliedCalibration:
         if source is CalibrationSource.FILE:
             try:
                 shift, shift_error, wavelength, wavelength_error, status = calibration_from_dict(calibration, where)
-            except RuntimeError as unusable:  # e.g. no Status
-                raise ValueError(f"{where}: recorded calibration cannot be read: {unusable}") from None
+            # e.g. no Status, a null value (NaN written as null), or a number too large for a float
+            except (RuntimeError, KeyError, TypeError, ValueError, OverflowError) as unusable:
+                raise ValueError(f"{where}: recorded calibration cannot be read: {unusable!r}") from None
             return cls.from_shift(
                 shift,
                 shift_error,
@@ -494,7 +505,11 @@ def stated_l2(workspace: "HidraWorkspace", sub_runs: Iterable[int], *, record: M
             f"{where}: the distance its reduction used is not stated (no L2 log, no instrument geometry, no geometry "
             "in its calibration record)"
         )
-    distances = sorted({float(value) for value in logged if value is not None} | {float(geometry["arm_length"])})
+    try:
+        arm_length = float(geometry["arm_length"])
+    except (TypeError, ValueError, OverflowError) as unusable:
+        raise ValueError(f"{where}: the distance its calibration record states cannot be read: {unusable!r}") from None
+    distances = sorted({float(value) for value in logged if value is not None} | {arm_length})
     if len(distances) != 1:
         raise RuntimeError(f"{where}: the distances it states differ: {distances}")
     return distances[0]

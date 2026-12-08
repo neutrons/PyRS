@@ -700,3 +700,20 @@ def test_reused_reducer_rebuilds_its_engine():
     # Assert
     for got, expected in zip(reused.get_diffraction_data(sub_run=3), fresh.get_diffraction_data(sub_run=3)):
         np.testing.assert_array_equal(got, expected)
+
+
+def test_non_text_stored_record_still_loads(tmp_path):
+    """A stored record that is not text is corrupt: the file loads without a record rather than failing to load
+    (#1163 review, ekapadi R5)"""
+    # Arrange
+    path, _ = _saved(tmp_path, "reduced.h5", REFERENCE)
+    with h5py.File(path, "a") as h5:
+        group = h5["instrument/calibration"]
+        del group["applied_calibration_json"]
+        group.create_dataset("applied_calibration_json", data=np.arange(3))
+
+    # Act
+    loaded = _loaded(path)
+
+    # Assert
+    assert not loaded.has_applied_calibration()

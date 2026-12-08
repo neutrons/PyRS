@@ -212,13 +212,7 @@ class ReductionApp:
             l2=reduction_l2(self._hydra_ws, self._sub_runs),
             mono=run_monosetting(self._hydra_ws, self._sub_runs),
         )
-        # from here the workspace changes; a reduction that fails part-way must leave its data with no calibration
-        # record rather than the earlier one (#1141)
-        self._hydra_ws.clear_applied_calibration()
-        if calibration_file is not None:
-            self._hydra_ws.set_wavelength(self._instrument.get_wavelength(None), True)
-
-        # Vanadium
+        # Vanadium (loading it does not change the workspace)
         if van_file is not None:
             # vanadium file is given
             van_array = self._reduction_manager.load_vanadium(van_file)
@@ -226,6 +220,12 @@ class ReductionApp:
         else:
             # no vanadium
             van_array = None
+
+        # from here the workspace changes; a reduction that fails part-way must leave its data with no calibration
+        # record rather than the earlier one (#1141)
+        self._hydra_ws.clear_applied_calibration()
+        if calibration_file is not None:
+            self._hydra_ws.set_wavelength(self._instrument.get_wavelength(None), True)
 
         self._reduction_manager.reduce_diffraction_data(
             self._session,

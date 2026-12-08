@@ -290,7 +290,8 @@ class TestNoPartiallySuccessfulLoad:
 
 
 def test_project_without_calibration_record_is_reported(model_and_failures) -> None:
-    """The viewer refuses a project file whose data carry no known calibration (#1141), and says why"""
+    """The viewer refuses a project file whose data carry no known calibration (#1141), and says why: as a
+    calibration refusal, not as a file that may not be a project file (#1163 review, ekapadi R6)"""
     # Arrange - the historic HB2B_1320.h5 was reduced before #1053
     model, failures = model_and_failures
 
@@ -300,3 +301,4 @@ def test_project_without_calibration_record_is_reported(model_and_failures) -> N
     # Assert
     assert workspace is None and peaks == {}
     assert len(failures) == 1 and "has no applied calibration" in failures[0][1]
+    assert failures[0][0] == "Cannot analyse tests/data/HB2B_1320.h5: its calibration is not known"

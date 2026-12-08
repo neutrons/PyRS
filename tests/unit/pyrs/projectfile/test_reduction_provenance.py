@@ -565,3 +565,19 @@ def test_unstatable_workspace_wavelength_raises(wavelengths):
     # Act / Assert
     with pytest.raises(ValueError, match="calibrated wavelength is not one finite value"):
         HidraSetup(GEOMETRY).use_workspace_calibration(workspace)
+
+
+@pytest.mark.parametrize(
+    "record, match",
+    [
+        ({"source": "file"}, "source 'file' holds no calibration with a Status"),
+        ({"source": "file", "calibration": dict(SHIFT.convert_to_dict())}, "source 'file' holds no calibration"),
+        ({"source": "workspace"}, "source 'workspace' holds no detector shift"),
+    ],
+    ids=["file-without-calibration", "file-without-status", "workspace-without-shift"],
+)
+def test_record_without_its_content_raises(record, match):
+    """A restored record must hold what its source needs, refused naming the file (#1163 review, ekapadi R4)"""
+    # Act / Assert
+    with pytest.raises(ValueError, match=f"run.h5: calibration record with {match}"):
+        HidraSetup(GEOMETRY).set_calibration_record(record, where="run.h5")

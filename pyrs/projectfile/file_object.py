@@ -110,7 +110,8 @@ def _reduction_record(instrument, reduction_settings):
 
 
 def _write_reduction_record(instrument_group, reduction):
-    """Write the REDUCTION group (the caller removed the old one). Never raises, as the calibration record."""
+    """Write the REDUCTION group (the caller removed the old one). Never raises: unlike the calibration record, it
+    does not say which calibration the data have."""
     # imported here: pyrs.calibration imports the project file module
     from pyrs.calibration.provenance import jsonable
 
@@ -1149,6 +1150,7 @@ class HidraProjectFile:
         applied_calibration=None,
         instrument=None,
         reduction_settings=None,
+        *,
         applied: Optional[AppliedCalibration] = None,
     ):
         """Record which calibration and vanadium run (if any) produced this file's reduced data
@@ -1177,11 +1179,11 @@ class HidraProjectFile:
         reduction_settings : dict or None
             with ``instrument``: the binning and extra mask the reduction used (``ReductionApp``). Written,
             with the instrument's ``mask_record``, as ``reduction_json`` in the REDUCTION group beside
-            CALIBRATION (#1068); replaced by a re-reduction, and never raised on, as the calibration record.
+            CALIBRATION (#1068); replaced by a re-reduction, and never raised on, unlike the calibration record.
         applied : AppliedCalibration or None
             the calibration the reduced data carry (#1141): written as ``applied_calibration_json`` with its
             ``calibration_hash`` attribute, which :meth:`read_applied_calibration` reads back. A failure to write
-            it raises: unlike the descriptive record above, it is what says which calibration the data have.
+            it raises, as for the calibration record above: it is what says which calibration the data have.
         """
         self._validate_write_operation()
 
@@ -1193,8 +1195,7 @@ class HidraProjectFile:
         if calibration_file is None and vanadium_run is None and applied_calibration is None and applied is None:
             return
 
-        # created if missing: an older or externally written file may lack it, and recording the
-        # provenance must not stop the reduced data from being saved (#1053)
+        # created if missing: an older or externally written file may lack it
         instrument_group = self._project_h5.require_group(HidraConstants.INSTRUMENT)
         calibration_group = instrument_group.require_group(HidraConstants.CALIBRATION)
         if applied_calibration is not None:
@@ -1324,6 +1325,12 @@ class HidraProjectFile:
         except (TypeError, ValueError) as unwritable:
             raise RuntimeError(f"the applied calibration cannot be written: {unwritable}") from unwritable
 
+    def has_applied_calibration(self) -> bool:
+        """Whether this file stores the calibration its reduced data carry (written since #1141)."""
+        instrument_group = self._project_h5.get(HidraConstants.INSTRUMENT)
+        group = None if instrument_group is None else instrument_group.get(HidraConstants.CALIBRATION)
+        return group is not None and _APPLIED_CALIBRATION_DATASET in group
+
     def read_applied_calibration(self) -> AppliedCalibration:
         """The calibration this file's reduced data carry, as its reduction recorded it (#1141).
 
@@ -1336,13 +1343,12 @@ class HidraProjectFile:
                 stored hash.
         """
         where = self._project_h5.filename
-        instrument_group = self._project_h5.get(HidraConstants.INSTRUMENT)
-        group = None if instrument_group is None else instrument_group.get(HidraConstants.CALIBRATION)
-        if group is None or _APPLIED_CALIBRATION_DATASET not in group:
+        if not self.has_applied_calibration():
             raise RuntimeError(f"{where}: no applied calibration record (reduced before #1141, or never reduced)")
+        group = self._project_h5[HidraConstants.INSTRUMENT][HidraConstants.CALIBRATION]
         try:
             stored = json.loads(_plain(group[_APPLIED_CALIBRATION_DATASET][()]))
-        except ValueError as unreadable:
+        except (TypeError, ValueError) as unreadable:  # TypeError: a dataset that is not text
             raise ValueError(f"{where}: applied calibration record is not valid JSON: {unreadable}") from None
         if not isinstance(stored, dict):
             raise ValueError(f"{where}: applied calibration record must be a JSON object, got {stored!r}")

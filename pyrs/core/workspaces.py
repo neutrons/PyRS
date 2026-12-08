@@ -942,25 +942,26 @@ class HidraWorkspace:
         cannot be rebuilt; each is reported. The file still loads: data without a known calibration are refused only
         where one is needed.
         """
-        try:
-            return hidra_file.read_applied_calibration()
-        except RuntimeError:
-            pass  # written before #1141: rebuilt below
-        except ValueError as corrupt:
-            self._log.warning(str(corrupt))
-            return None
+        if hidra_file.has_applied_calibration():
+            try:
+                return hidra_file.read_applied_calibration()
+            except ValueError as corrupt:
+                self._log.warning(str(corrupt))
+                return None
+        # written before #1141: rebuilt from its calibration record, if any
         try:
             record = hidra_file.read_reduction_provenance()
         except ValueError as unreadable:  # e.g. a record whose JSON is damaged
             self._log.warning(f"{hidra_file.name}: the calibration record cannot be read: {unreadable}")
             return None
         if "source" not in record:
-            self._log.information(f"{hidra_file.name}: no calibration record (reduced before #1053, or never reduced)")
+            self._log.information(
+                f"{hidra_file.name}: no calibration record (reduced by PyRS before 3.0, or never reduced)"
+            )
             return None
         try:
             return AppliedCalibration.from_reduction_record(record, workspace=self, where=hidra_file.name)
-        # e.g. a null value in an older record, or a number too large for int or float
-        except (RuntimeError, ValueError, TypeError, KeyError, OverflowError) as unusable:
+        except (RuntimeError, ValueError) as unusable:  # what from_reduction_record raises for a record it refuses
             self._log.warning(f"{hidra_file.name}: the applied calibration cannot be rebuilt: {unusable!r}")
             return None
 
@@ -1027,8 +1028,8 @@ class HidraWorkspace:
                 )
             raise RuntimeError(
                 f"workspace {self._name!r}{origin} has no applied calibration: it was neither reduced in this session "
-                "nor loaded with a calibration record (reduced before #1053, or without a calibration file before "
-                '#1141, or an "unknown" or corrupt record); reduce the data again'
+                "nor loaded with a calibration record (reduced by PyRS before 3.0, or without a calibration file by a "
+                '3.0 development version, or an "unknown" or corrupt record); reduce the data again'
             )
         return self._applied_calibration
 

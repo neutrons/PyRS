@@ -9,6 +9,7 @@ import hashlib
 import json
 import math
 import os
+from typing import Any, Dict
 
 from pyrs.core.calibration_source import CalibrationSource
 from pyrs.utilities import checkdatatypes
@@ -278,7 +279,7 @@ class HidraSetup:
             record["run_geometry"] = calibration_file_io.geometry_to_dict(self._geometry_setup)
         return {key: value for key, value in record.items() if value is not None}
 
-    def set_calibration_record(self, record, *, where: str) -> None:
+    def set_calibration_record(self, record: Dict[str, Any], *, where: str) -> None:
         """Restore the applied calibration from a :meth:`calibration_record` (e.g. read from a project file).
 
         Args:
@@ -287,12 +288,17 @@ class HidraSetup:
 
         Raises:
             ValueError: If its source is missing or is not a :class:`CalibrationSource` (e.g. ``"unknown"``): a
-                calibration that cannot be stated is rejected, never read as none (#1141).
+                calibration that cannot be stated is rejected, never read as none (#1141). Also if a ``file``
+                source holds no calibration with a ``Status``, or a ``workspace`` source no shift (#1163 review).
         """
         from pyrs.utilities import calibration_file_io
 
         source = CalibrationSource.from_stored(record.get("source"), where=where)
         calibration = record.get("calibration")
+        if source is CalibrationSource.FILE and not (isinstance(calibration, dict) and "Status" in calibration):
+            raise ValueError(f"{where}: calibration record with source 'file' holds no calibration with a Status")
+        if source is CalibrationSource.WORKSPACE and not isinstance(calibration, dict):
+            raise ValueError(f"{where}: calibration record with source 'workspace' holds no detector shift")
         self._calibration_source = source
         self._calibration_file = record.get("calibration_file")
         self._calibration_file_sha256 = record.get("calibration_file_sha256")

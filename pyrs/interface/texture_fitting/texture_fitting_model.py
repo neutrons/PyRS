@@ -259,7 +259,8 @@ class TextureFittingModel(QObject):
         # `PeakFittingModel`'s already-working equivalent. Pre-existing bug, found
         # and fixed as a prerequisite for the NXstress hookup above, since this is
         # the exact method that hookup needed to extend.
-        # data without a known calibration are not saved, checked before any file is copied or written (#1141)
+        # data without a known calibration are not saved as .h5, checked before any file is copied or written
+        # (#1141); the NXstress save above does not check yet: #1132 writes and checks the calibration there
         if self.ws is None:
             raise RuntimeError("save_fit_result called before a workspace was set")
         self.ws.get_applied_calibration()

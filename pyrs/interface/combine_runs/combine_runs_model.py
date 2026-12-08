@@ -64,6 +64,8 @@ class CombineRunsModel(QObject):
             # for an entry carrying that sentinel -- such an entry cannot be
             # appended to, because it records no discriminator values for the rows
             # already in it.
+            # not checked for a known calibration yet: #1132 writes and checks it in NXstress (the .h5 export below
+            # refuses data without one, #1141)
             with NXstress(Path(fileout), "w") as nx:
                 nx.write([self._hidra_ws], [[]])
             return

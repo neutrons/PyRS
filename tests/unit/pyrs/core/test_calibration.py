@@ -365,7 +365,7 @@ def _loaded_workspace(**kwargs):
 def test_older_none_record_raises():
     """A #1053 record of no calibration file is not rebuilt: the data must be reduced again (user decision)"""
     # Act / Assert
-    with pytest.raises(ValueError, match="reduced without a calibration file before #1141"):
+    with pytest.raises(ValueError, match="reduced without a calibration file by a PyRS 3.0 development version"):
         AppliedCalibration.from_reduction_record(_record("none", None), workspace=_loaded_workspace(), where="run.h5")
 
 
@@ -436,7 +436,7 @@ def test_rebuilt_unstated_workspace_wavelength_raises():
     ids=["unknown", "no-source", "no-calibration", "no-wavelength"],
 )
 def test_unstatable_record_raises(record, match):
-    """A record that cannot state its calibration is not rebuilt (#1141 G2)"""
+    """A record that cannot state its calibration is not rebuilt (#1141)"""
     # Act / Assert
     with pytest.raises(ValueError, match=match):
         AppliedCalibration.from_reduction_record(record, workspace=_loaded_workspace(), where="run.h5")

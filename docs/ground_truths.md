@@ -2571,7 +2571,8 @@ all. It now **checks the sources' records (#1053 part B) before anything is load
   historic or only some: a warning dialog ("Calibration not checked") names them, and the merged
   record's `warning` says so. With no recorded source the merged file records `source = "not recorded"`.
   **Superseded by #1141:** historic files can still be combined to look at, but the combined data carry no
-  applied calibration, so **exporting them is refused**.
+  applied calibration, so **exporting them as `.h5` is refused**. The NXstress export does not check yet: #1132
+  writes and checks the calibration there.
 
 The merged file's `instrument/calibration` carries the shared record (the sources' calibration file
 and SHA-256 written verbatim, not recomputed), the PyRS version, `warning`, and `sources_json`: every
@@ -3805,7 +3806,7 @@ callers never compare shift components, rotations, 2θ₀, wavelength or errors 
   - every number is finite;
   - each error is ≥ 0, −1 or −2;
   - the wavelength and L2 are > 0;
-  - a `none` record must be the nominal one.
+  - a `none` record must have values 0 and every error −1 (its wavelength is not checked: `nominal_calibration` sets it).
 - **Errors:** −1 is the **default** (not refined, or held: the nominal calibration's errors). −2 is an
   **unknown** error (refined, but undetermined or lost). Supersedes the #1099 "−1 where none are known".
 - **The hash:** sha256 of the 17 numbers as little-endian float64, in a fixed order: the values, the errors, the
@@ -3856,8 +3857,9 @@ callers never compare shift components, rotations, 2θ₀, wavelength or errors 
 - **Appending** (`append_hidra_project`) keeps the record only if the appended file carries the same calibration.
 - **Saves fail without a known calibration**, before any file is opened or copied: reduction's save (both records
   checked first, `check_reduction_provenance`), CombineRuns' `.h5` export, the peak-fitting save and the
-  texture-fitting save. A failed write clears every attribute and dataset of its record. NXstress saves are
-  #1132's: there, any file without the hash is fully rejected.
+  texture-fitting save. A failed write clears every attribute and dataset of its record. **NXstress saves do not
+  check yet** (CombineRuns, peak and texture fitting): they are #1132's, where any file without the hash is fully
+  rejected.
 - **A project file is the result of a reduction, never its input** (user decision, 2026-12-08, review of #1163,
   ekapadi D1): a calibration is never applied to a project file outside the reduction workflow (NeXus →
   `NeXusConvertingApp` → `ReductionApp.load_hidra_workspace` → `reduce_data` → `save_diffraction_data`).
