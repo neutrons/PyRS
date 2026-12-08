@@ -21,7 +21,7 @@ def test_monosetting_from_index():
         MonoSetting.getFromIndex(-1)
 
     with pytest.raises(IndexError):
-        MonoSetting.getFromIndex(8)
+        MonoSetting.getFromIndex(7)
 
 
 def test_monosetting_from_rotation():
@@ -56,14 +56,13 @@ def test_rotation_ranges_are_unchanged(name, bounds):
     low, high = bounds
 
     # Act
-    inside = [MonoSetting.reflection_from_rotation(mrot) for mrot in (low + 1e-6, (low + high) / 2, high - 1e-6)]
+    inside = [MonoSetting.getFromRotation(mrot) for mrot in (low + 1e-6, (low + high) / 2, high - 1e-6)]
 
     # Assert
-    assert inside == [name] * 3
-    assert MonoSetting.getFromRotation((low + high) / 2) is MonoSetting[name]
+    assert inside == [MonoSetting[name]] * 3
     for bound in bounds:
         with pytest.raises(ValueError, match="Unable to determine monosetting"):
-            MonoSetting.reflection_from_rotation(bound)
+            MonoSetting.getFromRotation(bound)
 
 
 def test_si511_is_not_si333():
@@ -74,7 +73,7 @@ def test_si511_is_not_si333():
     # Assert
     assert si333 is not si511 and str(si511) == "Si511"
     assert float(si333) == float(si511) == 1.452
-    assert len(MonoSetting) == 7
+    assert set(MonoSetting.__members__) == {setting.name for setting in MonoSetting}  # no member is an alias
 
 
 if __name__ == "__main__":

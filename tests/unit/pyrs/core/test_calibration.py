@@ -304,13 +304,18 @@ def test_differing_l2_raises():
         reduction_l2(workspace, [1, 2])
 
 
-def test_monosetting_is_from_mrot():
+@pytest.mark.parametrize(
+    "mrot, expected",
+    [(-170.0, MonoSetting.Si331), (0.0, MonoSetting.Si511), (-40.0, MonoSetting.Si333)],
+    ids=["Si331", "Si511", "Si333"],
+)
+def test_monosetting_is_from_mrot(mrot, expected):
     # Arrange
     workspace = make_minimal_HidraWorkspace(sub_runs=[1, 2])
-    workspace.set_sample_log("mrot", np.array([1, 2]), np.array([-170.0, -170.0]))
+    workspace.set_sample_log("mrot", np.array([1, 2]), np.array([mrot, mrot]))
 
     # Act / Assert
-    assert run_monosetting(workspace, [1, 2]) is MonoSetting.Si331
+    assert run_monosetting(workspace, [1, 2]) is expected
 
 
 @pytest.mark.parametrize(

@@ -7,8 +7,7 @@ class MonoSetting(Enum):
     """The monochromator settings: each one's nominal wavelength and the ``mrot`` range that selects it.
 
     Every setting is its own member, also where two share a nominal wavelength (Si333 and Si511): they are
-    different monochromators, so they were made distinct (#1141 review). Before, Si511 was an alias of Si333, so a
-    run on Si511 was reported as Si333.
+    different monochromators.
 
     Example:
         >>> MonoSetting.getFromRotation(0.0)
@@ -57,14 +56,14 @@ class MonoSetting(Enum):
         return settings[index]
 
     @staticmethod
-    def reflection_from_rotation(mrot) -> str:
-        """The name of the monochromator setting whose ``mrot`` range holds `mrot` (#1141 review).
+    def getFromRotation(mrot) -> "MonoSetting":
+        """The monochromator setting whose ``mrot`` range holds `mrot`.
 
         Args:
-            mrot: The monochromator rotation (degrees).
+            mrot: The monochromator rotation (degrees), as the NeXus file's ``mrot`` log holds it.
 
         Returns:
-            The setting's name, e.g. ``"Si511"``.
+            The setting.
 
         Raises:
             ValueError: If `mrot` is in no setting's range.
@@ -72,10 +71,5 @@ class MonoSetting(Enum):
         for setting in MonoSetting:
             low, high = setting.value[1]
             if low < mrot < high:
-                return setting.name
-        raise ValueError("Unable to determine monosetting from the monochromator rotation angle {}".format(mrot))
-
-    @staticmethod
-    def getFromRotation(mrot):
-        """The ``mrot`` (monochromator rotation) log in the NeXus file can be converted into a specific wavelength"""
-        return MonoSetting[MonoSetting.reflection_from_rotation(mrot)]
+                return setting
+        raise ValueError(f"Unable to determine monosetting from the monochromator rotation angle {mrot}")

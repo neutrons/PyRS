@@ -3829,7 +3829,7 @@ callers never compare shift components, rotations, 2θ₀, wavelength or errors 
   - no `mrot` log;
   - an `mrot` angle that matches no monochromator;
   - sub-runs on different monochromators, compared by the `mrot` range each falls in
-    (`MonoSetting.reflection_from_rotation`). Si333 and Si511 share a nominal wavelength but are different
+    (`MonoSetting.getFromRotation`). Si333 and Si511 share a nominal wavelength but are different
     monochromators: Si511 was an enum alias of Si333, so the two passed as one until the review of #1163 made each
     setting its own member (2026-12-08). Their nominal calibrations still hash the same: same values, same
     nominal wavelength.

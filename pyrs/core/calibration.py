@@ -456,17 +456,15 @@ def run_monosetting(workspace: "HidraWorkspace", sub_runs: Iterable[int]) -> Mon
     """
     if not workspace.has_sample_log("mrot"):
         raise RuntimeError(f"workspace {workspace.name!r} has no 'mrot' log: its monochromator cannot be determined")
-    # compared by the range each rotation falls in, so settings sharing a nominal wavelength stay apart
-    reflections = {
-        MonoSetting.reflection_from_rotation(float(workspace.get_sample_log_value("mrot", sub_run)))
-        for sub_run in sub_runs
+    settings = {
+        MonoSetting.getFromRotation(float(workspace.get_sample_log_value("mrot", sub_run))) for sub_run in sub_runs
     }
-    if len(reflections) != 1:
+    if len(settings) != 1:
         raise RuntimeError(
             f"workspace {workspace.name!r}: the sub-runs being reduced use different monochromators "
-            f"{sorted(reflections)}; one run holds one monochromator"
+            f"{sorted(str(setting) for setting in settings)}; one run holds one monochromator"
         )
-    return MonoSetting[reflections.pop()]
+    return settings.pop()
 
 
 def stated_l2(workspace: "HidraWorkspace", sub_runs: Iterable[int], *, record: Mapping[str, Any], where: str) -> float:

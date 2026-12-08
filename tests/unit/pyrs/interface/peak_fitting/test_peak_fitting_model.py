@@ -11,6 +11,8 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
+from pyrs.core.monosetting import MonoSetting
+from pyrs.interface.peak_fitting import peak_fitting_model
 from pyrs.interface.peak_fitting.peak_fitting_model import PeakFittingModel
 from pyrs.peaks.peak_ranges import PeakRangeFileError
 
@@ -164,3 +166,33 @@ def test_save_peak_range_json_bad_table_raises(model, tmp_path, ranges, labels, 
     with pytest.raises(PeakRangeFileError):
         model.save_peak_range_json(str(filename), ranges, labels, d0)
     assert not filename.exists()
+
+
+@pytest.mark.parametrize("mrot, name", [(0.0, "Si511"), (-20.0, "Si422")], ids=["Si511", "Si422"])
+def test_export_csv_header_names_the_monochromator(model, monkeypatch, mrot, name):
+    """The CSV header holds the nominal wavelength as a number and the setting's own name (#1163 review: a
+    MonoSetting's value is no longer its wavelength, and Si511 is no longer named Si333)"""
+    # Arrange
+    headers = []
+
+    class Generator:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def setHeaderInformation(self, header):
+            headers.append(header)
+
+        def write_csv(self, sample_logs, peaks):
+            pass
+
+    monkeypatch.setattr(peak_fitting_model, "SummaryGenerator", Generator)
+    model.hidra_workspace.get_sample_log_value.return_value = mrot
+    model.fit_result = MagicMock()
+
+    # Act
+    model.export_csv("summary.csv")
+
+    # Assert
+    (header,) = headers
+    assert header["mono_setting"] == name
+    assert isinstance(header["mono_wavelength"], float) and header["mono_wavelength"] == float(MonoSetting[name])
