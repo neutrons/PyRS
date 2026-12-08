@@ -13,6 +13,7 @@ from pyrs.core.monosetting import MonoSetting
 from pyrs.core.nexus_conversion import NeXusConvertingApp
 from pyrs.core.powder_pattern import ReductionApp
 from pyrs.core.workspaces import HidraWorkspace
+from pyrs.dataobjects import HidraConstants  # type: ignore
 from pyrs.projectfile import HidraProjectFile, HidraProjectFileMode  # type: ignore
 from pyrs.utilities.calibration_file_io import read_calibration_json_file, write_calibration_to_json
 
@@ -543,3 +544,37 @@ def test_failed_rereduction_leaves_no_record():
 
     # Assert
     assert not workspace.has_applied_calibration()
+
+
+def test_failed_inplace_save_leaves_no_record(tmp_path):
+    """A save into the input file whose reduced-data write fails leaves no calibration record: never the new one
+    beside the old data, nor the old one beside partly rewritten data (#1141 review)"""
+    # Arrange - reduced in place once, plus a mask the next reduction (another 2theta axis) does not make: the
+    # write fails once the axis is rewritten
+    converted = tmp_path / "HB2B_3510.h5"
+    converter = NeXusConvertingApp(RUN, MASK)
+    converter.convert()
+    converter.save(str(converted))
+    reducer = ReductionApp()
+    reducer.load_project_file(str(converted))
+    reducer.reduce_data(sub_runs=[1], instrument_file=None, calibration_file=None, mask=None, num_bins=256)
+    reducer.save_diffraction_data()
+    with h5py.File(converted, "a") as h5:
+        reduced = h5[HidraConstants.REDUCED_DATA]
+        reduced.create_dataset("eta_left_behind", data=reduced[HidraConstants.REDUCED_MAIN][()])
+    reducer = ReductionApp()
+    reducer.load_project_file(str(converted))
+    reducer.reduce_data(sub_runs=[1], instrument_file=None, calibration_file=REFERENCE, mask=None, num_bins=128)
+
+    # Act
+    with pytest.raises(RuntimeError, match="2theta vector"):
+        reducer.save_diffraction_data()
+
+    # Assert
+    project = HidraProjectFile(str(converted), HidraProjectFileMode.READONLY)
+    try:
+        with pytest.raises(RuntimeError, match="no applied calibration record"):
+            project.read_applied_calibration()
+        assert "source" not in project.read_reduction_provenance()
+    finally:
+        project.close()

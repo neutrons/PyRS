@@ -325,17 +325,23 @@ class ReductionApp:
                     out_file, sub_runs=self._sub_runs, ignore_raw_counts=ignore_raw_counts
                 )
 
-            # Calibrated wave length shall be written
-            self._hydra_ws.save_wavelength(out_file)
+            # the reduced data first, their record last: a record must only ever describe the data beside it (#1141)
+            try:
+                self._hydra_ws.save_reduced_diffraction_data(out_file, sub_runs=self._sub_runs)
 
-            # Record which calibration and vanadium run (if any) produced this reduction
-            out_file.write_reduction_provenance(
-                vanadium_run=self._van_file,
-                instrument=self._instrument,
-                reduction_settings=self._reduction_settings,
-                applied=applied,
-            )
+                # Calibrated wave length shall be written
+                self._hydra_ws.save_wavelength(out_file)
 
-            self._hydra_ws.save_reduced_diffraction_data(out_file, sub_runs=self._sub_runs)
+                # Record which calibration and vanadium run (if any) produced this reduction
+                out_file.write_reduction_provenance(
+                    vanadium_run=self._van_file,
+                    instrument=self._instrument,
+                    reduction_settings=self._reduction_settings,
+                    applied=applied,
+                )
+            except Exception:
+                # the file's reduced data may be partly rewritten, so an earlier record no longer describes them
+                out_file.clear_reduction_provenance()
+                raise
         finally:
             out_file.close()  # also when a write fails, so the file is not left open for a retry

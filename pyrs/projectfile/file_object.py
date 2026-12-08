@@ -1290,6 +1290,23 @@ class HidraProjectFile:
             record["reduction"] = reduction
         return record
 
+    def clear_reduction_provenance(self) -> None:
+        """Remove the record of the reduction that produced this file's reduced data (#1141): the calibration
+        record, its applied calibration and hash, and the mask and binning record.
+
+        A save whose reduced-data write fails calls it: those data may be partly rewritten, so the earlier record
+        no longer describes them, and data without a record are refused where a calibration is needed.
+        """
+        self._validate_write_operation()
+        instrument_group = self._project_h5.get(HidraConstants.INSTRUMENT)
+        if instrument_group is None:
+            return
+        calibration_group = instrument_group.get(HidraConstants.CALIBRATION)
+        if calibration_group is not None:
+            _clear_record(calibration_group)
+        if HidraConstants.REDUCTION in instrument_group:
+            del instrument_group[HidraConstants.REDUCTION]
+
     @staticmethod
     def check_reduction_provenance(*, instrument: HidraSetup, applied: AppliedCalibration) -> None:
         """Check, before a save opens its file, that both calibration records can be written (#1141).
