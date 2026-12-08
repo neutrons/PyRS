@@ -956,7 +956,8 @@ class HidraWorkspace:
             return None
         try:
             return AppliedCalibration.from_reduction_record(record, workspace=self, where=hidra_file.name)
-        except (RuntimeError, ValueError, TypeError, KeyError) as unusable:  # e.g. a null value in an older record
+        # e.g. a null value in an older record, or a number too large for int or float
+        except (RuntimeError, ValueError, TypeError, KeyError, OverflowError) as unusable:
             self._log.warning(f"{hidra_file.name}: the applied calibration cannot be rebuilt: {unusable!r}")
             return None
 

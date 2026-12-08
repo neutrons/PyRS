@@ -224,7 +224,7 @@ class AppliedCalibration:
             stored_hash = stored["content_hash"]
         except (KeyError, TypeError) as missing:
             raise ValueError(f"{where}: applied calibration record is incomplete: {missing!r}") from None
-        except ValueError as invalid:
+        except (ValueError, OverflowError) as invalid:  # OverflowError: a number too large for int or float
             raise ValueError(f"{where}: applied calibration record is invalid: {invalid}") from None
         if stored_hash != calibration.content_hash:
             raise ValueError(
@@ -285,7 +285,7 @@ class AppliedCalibration:
             )
         try:
             values = tuple(float(calibration[key]) for key in _PARAMETER_KEYS)
-        except (KeyError, TypeError, ValueError) as unusable:
+        except (KeyError, TypeError, ValueError, OverflowError) as unusable:
             raise ValueError(f"{where}: recorded workspace shift cannot be read: {unusable!r}") from None
         stored_wavelength = calibration.get("Lambda")
         if stored_wavelength is not None and math.isfinite(float(stored_wavelength)):

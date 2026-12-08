@@ -235,8 +235,10 @@ def test_stored_record_round_trips():
         (lambda d: d.pop("content_hash"), "incomplete"),
         (lambda d: d.update(source="unknown"), "calibration source 'unknown'"),
         (lambda d: d.update(wavelength=-1.0), "invalid"),
+        (lambda d: d.update(status=float("inf")), "invalid"),  # json.loads reads 1e309 as inf
+        (lambda d: d.update(l2=10**400), "invalid"),  # a JSON integer too large for a float
     ],
-    ids=["tampered", "no-hash", "unknown-source", "invalid-value"],
+    ids=["tampered", "no-hash", "unknown-source", "invalid-value", "infinite-status", "huge-number"],
 )
 def test_corrupt_stored_record_raises(change, match):
     """A stored record that is not exactly what was written is corrupt, never read (#1141)"""

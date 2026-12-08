@@ -432,15 +432,17 @@ def test_unstatable_calibration_stops_before_reducing(tmp_path, monkeypatch):
     assert not reduced and not workspace.has_applied_calibration()
 
 
-def test_unreadable_older_record_still_loads(tmp_path):
-    """An older record with a null value cannot be rebuilt, but the file still loads, without a record"""
-    # Arrange - a #1053-era record whose calibration holds a null error (as `jsonable` writes NaN)
+@pytest.mark.parametrize("value", [None, 10**400], ids=["null", "too-large"])
+def test_unreadable_older_record_still_loads(tmp_path, value):
+    """An older record with a null value, or a number too large for a float, cannot be rebuilt, but the file still
+    loads, without a record"""
+    # Arrange - a #1053-era record whose calibration holds such an error (`jsonable` writes NaN as null)
     path, _ = _saved(tmp_path, "reduced.h5", REFERENCE)
     _as_written_before_1141(path)
     with h5py.File(path, "a") as h5:
         group = h5["instrument/calibration"]
         stored = json.loads(group["calibration_json"][()])
-        stored["error_Shift_x"] = None
+        stored["error_Shift_x"] = value
         del group["calibration_json"]
         group.create_dataset("calibration_json", data=json.dumps(stored))
 
