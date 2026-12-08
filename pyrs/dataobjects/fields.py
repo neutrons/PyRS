@@ -1469,8 +1469,8 @@ def _to_pointlist_and_peaks(
     ------
     RuntimeError
         The peak collection contains at least two points that overlap (closer than `resolution`), or the project
-        file's data carry no known calibration (#1141): reduced before #1053, without a calibration file before
-        #1141, or an "unknown" or corrupt record
+        file's data carry no known calibration (#1141): reduced by PyRS before 3.0, without a calibration file by
+        a 3.0 development version, or an "unknown" or corrupt record
     """
     # load information from a file if it isn't already provided
     closeproject = False

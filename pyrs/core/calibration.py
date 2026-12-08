@@ -331,6 +331,7 @@ class AppliedCalibration:
         if source is CalibrationSource.FILE:
             try:
                 shift, shift_error, wavelength, wavelength_error, status = calibration_from_dict(calibration, where)
+                wavelength, wavelength_error, status = float(wavelength), float(wavelength_error), int(status)
             # e.g. no Status, a null value (NaN written as null), or a number too large for a float
             except (RuntimeError, KeyError, TypeError, ValueError, OverflowError) as unusable:
                 raise ValueError(f"{where}: recorded calibration cannot be read: {unusable!r}") from None
@@ -341,7 +342,7 @@ class AppliedCalibration:
                 wavelength_error=wavelength_error,
                 l2=l2,
                 source=source,
-                status=int(status),
+                status=status,
             )
         try:
             values = tuple(float(calibration[key]) for key in _PARAMETER_KEYS)

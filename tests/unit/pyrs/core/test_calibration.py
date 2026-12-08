@@ -490,3 +490,21 @@ def test_reduction_l2_without_log_or_geometry_raises():
     # Act / Assert
     with pytest.raises(RuntimeError, match="no L2 log and no instrument geometry"):
         reduction_l2(workspace, [1, 2])
+
+
+@pytest.mark.parametrize(
+    "key, stored_value",
+    [("error_Lambda", None), ("Status", None), ("Status", json.loads("1e309"))],
+    ids=["null-wavelength-error", "null-status", "infinite-status"],
+)
+def test_unreadable_older_file_record_raises(key, stored_value):
+    """An older record's value that cannot be read (NaN written as null, or 1e309) is refused as unstatable, so
+    the file still loads without a record rather than failing to load (#1163 code review)"""
+    # Arrange
+    stored = dict(calibration_to_dict(SHIFT, ERROR, 1.5306, 1e-5, 1), **{key: stored_value})
+
+    # Act / Assert
+    with pytest.raises(ValueError, match="run.h5: recorded calibration cannot be read"):
+        AppliedCalibration.from_reduction_record(
+            _record("file", stored), workspace=_loaded_workspace(), where="run.h5"
+        )

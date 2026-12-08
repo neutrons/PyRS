@@ -571,7 +571,10 @@ def test_unstatable_workspace_wavelength_raises(wavelengths):
     "record, match",
     [
         ({"source": "file"}, "source 'file' holds no calibration with a Status"),
-        ({"source": "file", "calibration": dict(SHIFT.convert_to_dict())}, "source 'file' holds no calibration"),
+        (
+            {"source": "file", "calibration": SHIFT.convert_to_dict()},
+            "source 'file' holds no calibration with a Status",
+        ),
         ({"source": "workspace"}, "source 'workspace' holds no detector shift"),
     ],
     ids=["file-without-calibration", "file-without-status", "workspace-without-shift"],

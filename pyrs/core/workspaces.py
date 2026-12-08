@@ -639,8 +639,8 @@ class HidraWorkspace:
         if self._applied_calibration is not None:
             appended = self._appended_calibration(hidra_file)
             if appended is None or not appended.same_calibration_as(self._applied_calibration):
-                carries = "no known calibration" if appended is None else "another calibration"
-                reason = f"{hidra_file.name} carries {carries} than the data before it"
+                carries = "no known calibration, unlike" if appended is None else "another calibration than"
+                reason = f"{hidra_file.name} carries {carries} the data before it"
                 self._log.warning(f"{reason}; the combined data record no applied calibration")
                 self._calibration_mismatches.append(reason)
                 self._applied_calibration = None
