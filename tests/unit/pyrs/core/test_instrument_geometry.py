@@ -1,9 +1,12 @@
 """Unit tests for pyrs.core.instrument_geometry.DENEXDetectorShift: values stored as float64 (#1052)"""
 
+import json
+
 import numpy as np
 import pytest
 
 from pyrs.core.instrument_geometry import DENEXDetectorGeometry, DENEXDetectorShift, HidraSetup
+from pyrs.utilities.calibration_file_io import calibration_to_dict
 
 FIELDS = ["center_shift_x", "center_shift_y", "center_shift_z", "rotation_x", "rotation_y", "rotation_z"]
 FIELDS += ["two_theta_0"]
@@ -84,3 +87,33 @@ def test_mask_record_without_source_key_raises():
     # Act / Assert
     with pytest.raises(ValueError, match="'source' key"):
         instrument.set_mask_record({"file": "HB2B_Mask.xml"})
+
+
+def _calibration_with_status(status):
+    shift = DENEXDetectorShift(0.001, -0.002, 0.003, 0.1, -0.2, 0.3, 0.0)
+    error = DENEXDetectorShift(1e-4, 1e-4, 1e-4, 1e-2, 1e-2, 1e-2, -1.0)
+    return dict(calibration_to_dict(shift, error, 1.54, 1e-5, 1), Status=status)
+
+
+def test_load_calibration_file_fractional_status_raises(tmp_path):
+    """A calibration file whose status is 1.7 is refused, naming the file, never applied as status 1 (#1163 code
+    review)"""
+    # Arrange
+    calibration_file = tmp_path / "HB2B_CAL_edited.json"
+    calibration_file.write_text(json.dumps(_calibration_with_status(1.7)))
+    instrument = HidraSetup(DENEXDetectorGeometry(1024, 1024, 0.3 / 1024, 0.3 / 1024, 0.985, False))
+
+    # Act / Assert
+    with pytest.raises(ValueError, match="HB2B_CAL_edited.json: calibration status must be a whole number, got 1.7"):
+        instrument.load_calibration_file(str(calibration_file))
+
+
+def test_set_calibration_record_fractional_status_raises():
+    """A project file's calibration record whose status is 1.7 is refused, naming the file (#1163 code review)"""
+    # Arrange
+    instrument = HidraSetup(DENEXDetectorGeometry(1024, 1024, 0.3 / 1024, 0.3 / 1024, 0.985, False))
+    record = {"source": "file", "calibration": _calibration_with_status(1.7)}
+
+    # Act / Assert
+    with pytest.raises(ValueError, match="run.h5: calibration status must be a whole number, got 1.7"):
+        instrument.set_calibration_record(record, where="run.h5")

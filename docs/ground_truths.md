@@ -3879,7 +3879,9 @@ callers never compare shift components, rotations, 2θ₀, wavelength or errors 
     stored on the `ReductionApp` only once the reduction succeeds, so a reduction that fails before it changes
     the workspace leaves the earlier reduction whole. A failure to close the file after a failed save is reported;
     the save's own error is raised.
-  - **An optimizer status must be a whole number**: `AppliedCalibration` refuses 1.7 rather than truncating it.
+  - **An optimizer status must be a whole number** (`pyrs.core.calibration_status.exit_code`): 1.7 is refused, never
+    truncated to 1, by `AppliedCalibration`, by `HidraSetup.load_calibration_file` (naming the file) and by
+    `HidraSetup.set_calibration_record` (naming the project file).
   - **The reduction engine is reused only for the 2θ and L2 it was built for**, within one `reduce_diffraction_data`
     call. A `ReductionApp` reducing again (another calibration, same arm angle) used to reuse the earlier engine.
   - **A workspace calibration's wavelength must be statable**: its calibrated wavelength if every sub-run has the

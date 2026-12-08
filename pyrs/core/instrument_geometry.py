@@ -12,6 +12,7 @@ import os
 from typing import Any, Dict
 
 from pyrs.core.calibration_source import CalibrationSource
+from pyrs.core.calibration_status import exit_code
 from pyrs.utilities import checkdatatypes
 from pyrs.utilities.convertdatatypes import to_float, to_int
 
@@ -189,9 +190,13 @@ class HidraSetup:
         shift, shift_error, wave_length, wave_length_error, status = calibration_file_io.read_calibration_file(
             calibration_file
         )
+        try:
+            calibration_status = exit_code(status)
+        except ValueError as fractional:
+            raise ValueError(f"{calibration_file}: {fractional}") from None
         self._geometry_shift, self._geometry_shift_error = shift, shift_error
         self._calibrated_wave_length, self._wave_length_error = float(wave_length), float(wave_length_error)
-        self._calibration_status = int(status)
+        self._calibration_status = calibration_status
         self._calibration_source = CalibrationSource.FILE
         self._calibration_file = str(calibration_file)
         self._calibration_file_sha256 = _file_sha256(calibration_file)
@@ -319,9 +324,13 @@ class HidraSetup:
             shift, shift_error, wave_length, wave_length_error, status = calibration_file_io.calibration_from_dict(
                 calibration, self._calibration_file or ""
             )
+            try:
+                calibration_status = exit_code(status)
+            except ValueError as fractional:
+                raise ValueError(f"{where}: {fractional}") from None
             self._geometry_shift, self._geometry_shift_error = shift, shift_error
             self._calibrated_wave_length, self._wave_length_error = float(wave_length), float(wave_length_error)
-            self._calibration_status = int(status)
+            self._calibration_status = calibration_status
         else:  # a workspace shift: values only
             self._geometry_shift = DENEXDetectorShift(
                 calibration["Shift_x"],

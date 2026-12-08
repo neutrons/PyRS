@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Dict, Iterable, Mapping, Optional, Tuple
 
 from pyrs.core.calibration_source import CalibrationSource
+from pyrs.core.calibration_status import exit_code
 from pyrs.core.detector_model import from_shift, to_shift
 from pyrs.core.instrument_geometry import NO_WORKSPACE_WAVELENGTH, DENEXDetectorShift, HidraSetup
 from pyrs.core.monosetting import MonoSetting
@@ -54,19 +55,6 @@ __all__ = [
 
 DEFAULT_ERROR = -1.0  # not refined (or held): the nominal calibration's errors
 UNKNOWN_ERROR = -2.0  # refined, but the error could not be determined or was lost
-
-
-def _exit_code(status: Any) -> int:
-    """An optimizer exit code as an int: a fractional number (e.g. 1.7) is refused, never truncated.
-
-    Raises:
-        ValueError: If `status` is a number that is not whole.
-        TypeError, OverflowError: As ``int`` (e.g. None, or infinity).
-    """
-    code = int(status)
-    if float(code) != float(status):
-        raise ValueError(f"calibration status must be a whole number, got {status!r}")
-    return code
 
 
 _PARAMETER_KEYS = (
@@ -182,7 +170,7 @@ class AppliedCalibration:
             wavelength_error=float(wavelength_error),
             l2=float(l2),
             source=source,
-            status=None if status is None else _exit_code(status),
+            status=None if status is None else exit_code(status),
         )
 
     @classmethod
@@ -291,7 +279,7 @@ class AppliedCalibration:
                 wavelength_error=float(stored["wavelength_error"]),
                 l2=float(stored["l2"]),
                 source=CalibrationSource.from_stored(stored["source"], where=where),
-                status=None if stored["status"] is None else _exit_code(stored["status"]),
+                status=None if stored["status"] is None else exit_code(stored["status"]),
             )
             stored_hash = stored["content_hash"]
         except (KeyError, TypeError) as missing:
@@ -346,7 +334,7 @@ class AppliedCalibration:
         if source is CalibrationSource.FILE:
             try:
                 shift, shift_error, wavelength, wavelength_error, status = calibration_from_dict(calibration, where)
-                wavelength, wavelength_error, status = float(wavelength), float(wavelength_error), _exit_code(status)
+                wavelength, wavelength_error, status = float(wavelength), float(wavelength_error), exit_code(status)
             # e.g. no Status, a null value (NaN written as null), or a number too large for a float
             except (RuntimeError, KeyError, TypeError, ValueError, OverflowError) as unusable:
                 raise ValueError(f"{where}: recorded calibration cannot be read: {unusable!r}") from None
