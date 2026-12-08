@@ -623,3 +623,32 @@ def test_failed_cleanup_keeps_the_save_error(tmp_path, monkeypatch):
     # Act / Assert
     with pytest.raises(OSError, match="injected failure: record"):
         reducer.save_diffraction_data(str(tmp_path / "reduced.h5"))
+
+
+def _converted_with_repeated_arm_angle():
+    """HB2B_3510 with sub-run 3's arm angle set to sub-run 2's, as a strain scan at a fixed arm has."""
+    workspace = NeXusConvertingApp(RUN, MASK).convert()
+    sub_runs = np.asarray(workspace.get_sub_runs())
+    two_theta = np.array([workspace.get_detector_2theta(sub_run) for sub_run in sub_runs])
+    two_theta[sub_runs == 3] = two_theta[sub_runs == 2]
+    workspace.set_sample_log("2theta", sub_runs, two_theta)
+    return workspace
+
+
+def test_reused_reducer_rebuilds_its_engine():
+    """A ReductionApp reducing again applies the new calibration: never the engine an earlier reduction built
+    with another calibration at the same arm angle (#1163 review, ekapadi D3)"""
+    # Arrange - reduced with REFERENCE, then sub-run 3 (at sub-run 2's arm angle) without a calibration file
+    reused = ReductionApp()
+    reused.load_hidra_workspace(_converted_with_repeated_arm_angle())
+    reused.reduce_data(sub_runs=[1, 2], instrument_file=None, calibration_file=REFERENCE, mask=None, num_bins=256)
+    fresh = ReductionApp()
+    fresh.load_hidra_workspace(_converted_with_repeated_arm_angle())
+
+    # Act
+    for reducer in (reused, fresh):
+        reducer.reduce_data(sub_runs=[3], instrument_file=None, calibration_file=None, mask=None, num_bins=256)
+
+    # Assert
+    for got, expected in zip(reused.get_diffraction_data(sub_run=3), fresh.get_diffraction_data(sub_run=3)):
+        np.testing.assert_array_equal(got, expected)
