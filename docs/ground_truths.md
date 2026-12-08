@@ -3870,7 +3870,20 @@ callers never compare shift components, rotations, 2θ₀, wavelength or errors 
 - **A save writes the reduced data first and their record last** (review of #1163). Any failure, an interrupt
   included, removes the file's record (`HidraProjectFile.clear_reduction_provenance`), also when nothing had been
   written yet: deliberately conservative, as the save may have changed the data. A failure to remove it is
-  reported, and the save's own error is raised.
+  reported, and the save's own error is raised. The reduced-data writer checks every pattern's shape before it
+  writes anything.
+- **Review of #1163 (2026-12-08), further rules:**
+  - **A reduction builds its record before it changes the workspace**, and clears the workspace's record once it
+    starts changing it: a failed reduction leaves no record, never an earlier one or a new wavelength under it.
+  - **The reduction engine is reused only for the 2θ and L2 it was built for**, within one `reduce_diffraction_data`
+    call. A `ReductionApp` reducing again (another calibration, same arm angle) used to reuse the earlier engine.
+  - **A workspace calibration's wavelength must be statable**: its calibrated wavelength if every sub-run has the
+    same finite one (error −2), the nominal one (error −1) only if it has none; otherwise refused. An older record
+    without a wavelength is rebuilt as nominal only if its `lambda_source` says the workspace had none.
+  - **Records are compared only by hash** (`same_calibration_as`); `==` is identity. −0.0 is stored as 0.0.
+  - **An appended file's calibration is read from that file alone**, and only while the data before it still carry
+    one. Combined data that lose their record keep the reason (`calibration_mismatches`), which the refusal and
+    CombineRuns' warnings name.
 - **Stress/strain analysis refuses data without a known calibration** ("option 2", user decision): the Strain/Stress
   viewer's loader (the reason shown through `failureMsg`) and `StrainField(filename=...)` itself, so scripts are
   covered too.
