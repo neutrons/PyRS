@@ -288,10 +288,15 @@ def test_monosetting_is_from_mrot():
     assert run_monosetting(workspace, [1, 2]) is MonoSetting.Si331
 
 
-def test_differing_monochromators_raise():
+@pytest.mark.parametrize(
+    "rotations",
+    [(-170.0, -20.0), (-40.0, 0.0)],
+    ids=["Si331-Si422", "Si333-Si511"],  # Si333 and Si511 share a nominal wavelength (#1141 review)
+)
+def test_differing_monochromators_raise(rotations):
     # Arrange
     workspace = make_minimal_HidraWorkspace(sub_runs=[1, 2])
-    workspace.set_sample_log("mrot", np.array([1, 2]), np.array([-170.0, -20.0]))
+    workspace.set_sample_log("mrot", np.array([1, 2]), np.array(rotations))
 
     # Act / Assert
     with pytest.raises(RuntimeError, match="different monochromators"):

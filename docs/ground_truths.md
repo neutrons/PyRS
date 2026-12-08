@@ -2042,7 +2042,9 @@ The Detector Calibration window can run the ring-based calibration (user-approve
   `HB2B_Latest.json`, `HB2B_Latest_<Si…>.json` and `<Si…>/HB2B_CAL_<time>.json` in
   `/HFIR/HB2B/shared/CALIBRATION`.
 - `<Si…>` is the run's monochromator setting from `mrot`, as FitCalibration names its archive
-  folder. Si511 shares Si333's wavelength, and its name comes out as `Si333`, as before.
+  folder. Si511 shares Si333's wavelength; its name came out as `Si333` (an enum alias) until the review of
+  #1163 made it its own setting, so Si511 calibrations now go to `Si511/` and `HB2B_Latest_Si511.json`
+  instead of overwriting Si333's (2026-12-08). `HB2B_Latest.json` is unchanged.
 - All files are written with reduction's `write_calibration_to_json`, so TTH_0 is included and the
   −1/−2 error codes are kept.
 - If the shared folder isn't writable, the user's copy is still written and an error says so.
@@ -3826,7 +3828,11 @@ callers never compare shift components, rotations, 2θ₀, wavelength or errors 
   - L2 differing between the sub-runs reduced;
   - no `mrot` log;
   - an `mrot` angle that matches no monochromator;
-  - sub-runs on different monochromators.
+  - sub-runs on different monochromators, compared by the `mrot` range each falls in
+    (`MonoSetting.reflection_from_rotation`). Si333 and Si511 share a nominal wavelength but are different
+    monochromators: Si511 was an enum alias of Si333, so the two passed as one until the review of #1163 made each
+    setting its own member (2026-12-08). Their nominal calibrations still hash the same: same values, same
+    nominal wavelength.
 
   No reduced value changes.
 - **On the workspace:** the record is the one place for "what was applied". `get_detector_shift()` stays the

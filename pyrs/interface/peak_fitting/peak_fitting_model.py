@@ -296,7 +296,7 @@ class PeakFittingModel(QObject):
         generator.setHeaderInformation(
             {
                 "cal_wavelength": self.hidra_workspace.get_wavelength(False, False),
-                "mono_wavelength": monosetting.value,
+                "mono_wavelength": float(monosetting),
                 "mono_setting": monosetting.name,
                 "cal_file": self.hidra_workspace.calibration_file,
             }
