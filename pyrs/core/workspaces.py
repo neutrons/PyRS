@@ -632,7 +632,7 @@ class HidraWorkspace:
         self._append_sample_logs(hidra_file)
 
         # the combined data carry one calibration only if every file carries the same (#1141); #1140 refuses
-        appended = self._read_applied_calibration(hidra_file)
+        appended = self._appended_calibration(hidra_file)
         if self._applied_calibration is not None and (
             appended is None or not appended.same_calibration_as(self._applied_calibration)
         ):
@@ -960,6 +960,16 @@ class HidraWorkspace:
         except (RuntimeError, ValueError, TypeError, KeyError, OverflowError) as unusable:
             self._log.warning(f"{hidra_file.name}: the applied calibration cannot be rebuilt: {unusable!r}")
             return None
+
+    def _appended_calibration(self, hidra_file) -> Optional[AppliedCalibration]:
+        """The calibration an appended project file's data carry, from that file alone (#1141).
+
+        An older file's record is rebuilt from its own sub-runs' logs and its own geometry: the combined workspace
+        holds the first file's geometry, which would give the appended file the first file's distance.
+        """
+        alone = HidraWorkspace(f"{self._name} (appended {hidra_file.name})")
+        alone.load_hidra_project(hidra_file, load_raw_counts=False, load_reduced_diffraction=False)
+        return alone._applied_calibration
 
     def set_applied_calibration(self, calibration: AppliedCalibration) -> None:
         """Record the calibration applied to this workspace's reduced data (#1141).

@@ -8,7 +8,7 @@ import pytest
 
 from pyrs.calibration.provenance import file_record
 from pyrs.core.calibration import CalibrationSource, nominal_calibration
-from pyrs.core.instrument_geometry import DENEXDetectorShift
+from pyrs.core.instrument_geometry import DENEXDetectorGeometry, DENEXDetectorShift
 from pyrs.core.monosetting import MonoSetting
 from pyrs.core.nexus_conversion import NeXusConvertingApp
 from pyrs.core.powder_pattern import ReductionApp
@@ -362,6 +362,33 @@ def test_append_keeps_only_a_shared_calibration(tmp_path, first, appended, kept)
     assert combined.has_applied_calibration() is kept
     if kept:
         assert combined.get_applied_calibration() == expected
+
+
+def test_appended_older_file_keeps_its_own_distance(tmp_path):
+    """An appended file reduced between #1053 and #1141 is rebuilt at the distance it states, not at the first
+    file's: the same calibration at another distance is another calibration (#1141 review)"""
+    # Arrange - both reduced with REFERENCE and without L2 logs; the appended one states 0.99 m, the combined
+    # workspace holds the first file's geometry (0.985 m)
+    paths = []
+    for name in ("first.h5", "appended.h5"):
+        path, _ = _saved(tmp_path, name, REFERENCE)
+        _as_written_before_1141(path)
+        paths.append(path)
+    with h5py.File(paths[1], "a") as h5:
+        h5["instrument/calibration"].attrs["calibration_run_geometry"] = json.dumps(
+            dict(RUN_GEOMETRY, arm_length=0.99)
+        )
+    combined = _loaded(paths[0])
+    combined.set_instrument_geometry(DENEXDetectorGeometry(1024, 1024, 0.3 / 1024, 0.3 / 1024, 0.985, False))
+    assert combined.has_applied_calibration()
+
+    # Act
+    project = HidraProjectFile(str(paths[1]), HidraProjectFileMode.READONLY)
+    combined.append_hidra_project(project)
+    project.close()
+
+    # Assert
+    assert not combined.has_applied_calibration()
 
 
 def test_older_project_file_loads_without_record():
