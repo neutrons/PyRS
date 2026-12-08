@@ -3858,6 +3858,17 @@ callers never compare shift components, rotations, 2θ₀, wavelength or errors 
   checked first, `check_reduction_provenance`), CombineRuns' `.h5` export, the peak-fitting save and the
   texture-fitting save. A failed write clears every attribute and dataset of its record. NXstress saves are
   #1132's: there, any file without the hash is fully rejected.
+- **A project file is the result of a reduction, never its input** (user decision, 2026-12-08, review of #1163,
+  ekapadi D1): a calibration is never applied to a project file outside the reduction workflow (NeXus →
+  `NeXusConvertingApp` → `ReductionApp.load_hidra_workspace` → `reduce_data` → `save_diffraction_data`).
+  `ReductionApp.load_project_file` and the save back into the file a reduction read were removed: re-reducing a
+  calibrated file without a calibration file saved its calibrated wavelength beside a nominal record. Every real
+  workflow (the GUI's `pyrs_api`, `FitCalibration`, the reduction scripts) already started from NeXus.
+  `save_diffraction_data(file, append_mode=True)` still adds a reduction to an existing file.
+- **A save writes the reduced data first and their record last** (review of #1163). Any failure, an interrupt
+  included, removes the file's record (`HidraProjectFile.clear_reduction_provenance`), also when nothing had been
+  written yet: deliberately conservative, as the save may have changed the data. A failure to remove it is
+  reported, and the save's own error is raised.
 - **Stress/strain analysis refuses data without a known calibration** ("option 2", user decision): the Strain/Stress
   viewer's loader (the reason shown through `failureMsg`) and `StrainField(filename=...)` itself, so scripts are
   covered too.

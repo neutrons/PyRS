@@ -5,6 +5,7 @@ from pyrs.core.calibration import reduction_l2, run_monosetting
 from pyrs.projectfile import HidraProjectFile, HidraProjectFileMode  # type: ignore
 from pyrs.utilities import calibration_file_io
 from matplotlib import pyplot as plt
+from mantid.kernel import Logger
 import hashlib
 import numpy as np
 
@@ -52,7 +53,6 @@ class ReductionApp:
 
         # initialize reduction session with a general name (single session script)
         self._session = "GeneralHB2BReduction"
-        self._hydra_file_name = None
         self._sub_runs = None
 
         # provenance of the most recent reduce_data() call, written out by save_diffraction_data()
@@ -100,16 +100,6 @@ class ReductionApp:
 
     def get_reduced_sub_runs(self):
         return self._sub_runs
-
-    def load_project_file(self, data_file):
-        # init session
-        self._reduction_manager.init_session(self._session)
-        # load data: from raw counts to reduced data
-        self._hydra_ws = self._reduction_manager.load_hidra_project(data_file, True, True, True)
-
-        self._hydra_file_name = data_file
-
-        return
 
     def load_hidra_workspace(self, hd_workspace):
         """Load a HidraWorkspace
@@ -280,36 +270,26 @@ class ReductionApp:
             plt.plot(vec_x, vec_y)
         plt.show()
 
-    def save_diffraction_data(self, output_file_name=None, append_mode=False, ignore_raw_counts=True):
-        """Save reduced diffraction data to Hidra project file
-        Parameters
-        ----------
-        output_file_name: None or str
-            if None, then append result to the input file
-        append_mode : bool
-            flag to force project file in appending/READWRITE mode
-        Returns
-        -------
+    def save_diffraction_data(
+        self, output_file_name: str, *, append_mode: bool = False, ignore_raw_counts: bool = True
+    ) -> None:
+        """Save the reduced data to a project file: the result of a reduction, never its input.
 
+        Reduction starts from a converted NeXus run (:meth:`load_hidra_workspace`); a project file is not reduced
+        again, so there is no save back into the file a reduction read (user decision, #1163 review).
+
+        Args:
+            output_file_name: The project file to write.
+            append_mode: Add to `output_file_name` if it exists (READWRITE) rather than overwrite it.
+            ignore_raw_counts: Leave the raw detector counts out of a new file.
+
+        Raises:
+            RuntimeError: If `output_file_name` is empty, or the reduction's calibration cannot be recorded.
         """
-        # Determine output file name and writing mode
-        if output_file_name is None or output_file_name == self._hydra_file_name:
-            file_name = self._hydra_file_name
-            mode = HidraProjectFileMode.READWRITE
-        elif append_mode:
-            # Append to existing file
-            file_name = output_file_name
-            mode = HidraProjectFileMode.READWRITE
-        else:
-            file_name = output_file_name
-            mode = HidraProjectFileMode.OVERWRITE
-
-        # Sanity check
-        if file_name is None:
-            raise RuntimeError(
-                "Output file name is not set property.  There is no default file name"
-                "or user specified output file name."
-            )
+        if not output_file_name:
+            raise RuntimeError(f"save_diffraction_data needs an output project file name, got {output_file_name!r}")
+        file_name = output_file_name
+        mode = HidraProjectFileMode.READWRITE if append_mode else HidraProjectFileMode.OVERWRITE
 
         # both calibration records must be writable before the file is opened: a save that cannot record its
         # calibration fails and writes nothing (#1141)
@@ -339,9 +319,15 @@ class ReductionApp:
                     reduction_settings=self._reduction_settings,
                     applied=applied,
                 )
-            except Exception:
+            except BaseException as save_err:  # also an interrupt (Ctrl-C) part-way through the writes
                 # the file's reduced data may be partly rewritten, so an earlier record no longer describes them
-                out_file.clear_reduction_provenance()
+                try:
+                    out_file.clear_reduction_provenance()
+                except Exception as clear_err:  # the save's own error is the one to raise
+                    Logger("ReductionApp").error(
+                        f"{file_name}: the save failed ({save_err!r}) and its calibration record could not be removed "
+                        f"({clear_err!r}); do not use this file"
+                    )
                 raise
         finally:
             out_file.close()  # also when a write fails, so the file is not left open for a retry

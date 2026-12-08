@@ -13,7 +13,6 @@ from pyrs.core.monosetting import MonoSetting
 from pyrs.core.nexus_conversion import NeXusConvertingApp
 from pyrs.core.powder_pattern import ReductionApp
 from pyrs.core.workspaces import HidraWorkspace
-from pyrs.dataobjects import HidraConstants  # type: ignore
 from pyrs.projectfile import HidraProjectFile, HidraProjectFileMode  # type: ignore
 from pyrs.utilities.calibration_file_io import read_calibration_json_file, write_calibration_to_json
 
@@ -190,7 +189,7 @@ def test_no_mask_file_is_recorded_as_none(tmp_path):
 
 
 def test_reloaded_project_file_keeps_its_mask_source(tmp_path):
-    """Re-reducing a saved project file records the mask the file was reduced with, not "not recorded" """
+    """A saved project file loads with the mask it was reduced with, not "not recorded" """
     # Arrange
     _reduce(tmp_path)
     workspace = HidraWorkspace()
@@ -218,41 +217,21 @@ def test_older_project_file_mask_source_is_not_recorded():
     assert workspace.get_detector_mask_source() == {"source": "not recorded"}
 
 
-def test_mask_source_survives_converting_to_a_file_first(tmp_path):
-    """Convert and save now, reduce the saved file later: the mask is still recorded (review)"""
+def test_appended_reduction_replaces_the_record(tmp_path):
+    """A reduction saved into an existing file (append_mode) replaces its record: one record, the newest"""
     # Arrange
-    converted = tmp_path / "HB2B_3510.h5"
-    converter = NeXusConvertingApp(RUN, MASK)
-    converter.convert()
-    converter.save(str(converted))
-    reducer = ReductionApp()
-    reducer.load_project_file(str(converted))
-
-    # Act
-    reducer.reduce_data(sub_runs=[1], instrument_file=None, calibration_file=None, mask=None, num_bins=256)
-    reducer.save_diffraction_data(str(tmp_path / "reduced.h5"))
-
-    # Assert
-    assert _reduction_record(tmp_path / "reduced.h5")["mask"] == dict(file_record(MASK), source="file")
-
-
-def test_rereduction_into_the_input_file_replaces_the_record(tmp_path):
-    """save_diffraction_data(None) writes into the file it read (READWRITE): one record, the newest"""
-    # Arrange - a converted file, reduced in place once
-    converted = tmp_path / "HB2B_3510.h5"
-    converter = NeXusConvertingApp(RUN, MASK)
-    converter.convert()
-    converter.save(str(converted))
+    path = tmp_path / "reduced.h5"
+    workspace = NeXusConvertingApp(RUN, MASK).convert()
     for num_bins in (256, 128):
         reducer = ReductionApp()
-        reducer.load_project_file(str(converted))
+        reducer.load_hidra_workspace(workspace)
 
-        # Act - the second pass reduces it again, in place
+        # Act - the second pass is saved into the first one's file
         reducer.reduce_data(sub_runs=[1], instrument_file=None, calibration_file=None, mask=None, num_bins=num_bins)
-        reducer.save_diffraction_data()
+        reducer.save_diffraction_data(str(path), append_mode=path.exists())
 
     # Assert - the mask is kept, the binning is the newest
-    record = _reduction_record(converted)
+    record = _reduction_record(path)
     assert record["mask"] == dict(file_record(MASK), source="file") and record["settings"]["num_bins"] == 128
 
 
@@ -575,35 +554,72 @@ def test_failed_rereduction_leaves_no_record():
     assert not workspace.has_applied_calibration()
 
 
-def test_failed_inplace_save_leaves_no_record(tmp_path):
-    """A save into the input file whose reduced-data write fails leaves no calibration record: never the new one
-    beside the old data, nor the old one beside partly rewritten data (#1141 review)"""
-    # Arrange - reduced in place once, plus a mask the next reduction (another 2theta axis) does not make: the
-    # write fails once the axis is rewritten
-    converted = tmp_path / "HB2B_3510.h5"
-    converter = NeXusConvertingApp(RUN, MASK)
-    converter.convert()
-    converter.save(str(converted))
+def _failing(step):
+    """A patch target and replacement that make one write of a save fail: "nothing" before anything is written,
+    "data" once the reduced data are written, "wavelength" and "record" at those writes."""
+
+    def raises(*args, **kwargs):
+        raise OSError(f"injected failure: {step}")
+
+    original = HidraProjectFile.write_reduced_diffraction_data_set
+
+    def writes_then_raises(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        raises()
+
+    return {
+        "nothing": (HidraProjectFile, "write_reduced_diffraction_data_set", raises),
+        "data": (HidraProjectFile, "write_reduced_diffraction_data_set", writes_then_raises),
+        "wavelength": (HidraWorkspace, "save_wavelength", raises),
+        "record": (HidraProjectFile, "write_reduction_provenance", raises),
+    }[step]
+
+
+@pytest.mark.parametrize("step", ["nothing", "data", "wavelength", "record"])
+@pytest.mark.parametrize("into_existing", [False, True], ids=["new-file", "append"])
+def test_failed_save_leaves_no_record(tmp_path, monkeypatch, step, into_existing):
+    """A save that fails at any write leaves no calibration record: never the new one beside old or partly written
+    data, nor the old one beside data the save may have changed. A file already holding a reduction loses its record
+    even when the failure comes before anything is written (#1141 review: deliberately conservative)."""
+    # Arrange
+    path = tmp_path / "reduced.h5"
+    workspace = NeXusConvertingApp(RUN, MASK).convert()
+    if into_existing:
+        reducer = ReductionApp()
+        reducer.load_hidra_workspace(workspace)
+        reducer.reduce_data(sub_runs=[1], instrument_file=None, calibration_file=REFERENCE, mask=None, num_bins=256)
+        reducer.save_diffraction_data(str(path))
     reducer = ReductionApp()
-    reducer.load_project_file(str(converted))
+    reducer.load_hidra_workspace(workspace)
     reducer.reduce_data(sub_runs=[1], instrument_file=None, calibration_file=None, mask=None, num_bins=256)
-    reducer.save_diffraction_data()
-    with h5py.File(converted, "a") as h5:
-        reduced = h5[HidraConstants.REDUCED_DATA]
-        reduced.create_dataset("eta_left_behind", data=reduced[HidraConstants.REDUCED_MAIN][()])
-    reducer = ReductionApp()
-    reducer.load_project_file(str(converted))
-    reducer.reduce_data(sub_runs=[1], instrument_file=None, calibration_file=REFERENCE, mask=None, num_bins=128)
+    monkeypatch.setattr(*_failing(step))
 
     # Act
-    with pytest.raises(RuntimeError, match="2theta vector"):
-        reducer.save_diffraction_data()
+    with pytest.raises(OSError, match=f"injected failure: {step}"):
+        reducer.save_diffraction_data(str(path), append_mode=into_existing)
 
     # Assert
-    project = HidraProjectFile(str(converted), HidraProjectFileMode.READONLY)
+    project = HidraProjectFile(str(path), HidraProjectFileMode.READONLY)
     try:
         with pytest.raises(RuntimeError, match="no applied calibration record"):
             project.read_applied_calibration()
-        assert "source" not in project.read_reduction_provenance()
+        record = project.read_reduction_provenance()
+        assert "source" not in record and "reduction" not in record
     finally:
         project.close()
+
+
+def test_failed_cleanup_keeps_the_save_error(tmp_path, monkeypatch):
+    """When removing the record after a failed save also fails, the save's own error is raised (#1163 review)"""
+    # Arrange
+    reducer, _ = _reducer()
+    monkeypatch.setattr(*_failing("record"))
+
+    def cleanup_fails(self):
+        raise ValueError("cleanup failed")
+
+    monkeypatch.setattr(HidraProjectFile, "clear_reduction_provenance", cleanup_fails)
+
+    # Act / Assert
+    with pytest.raises(OSError, match="injected failure: record"):
+        reducer.save_diffraction_data(str(tmp_path / "reduced.h5"))
