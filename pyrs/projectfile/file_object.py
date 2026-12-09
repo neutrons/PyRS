@@ -89,16 +89,27 @@ def _clear_record(group):
             del group.attrs[name]
 
 
+def _not_recorded(cause: Exception) -> RuntimeError:
+    """The error of a save whose calibration record cannot be built or prepared: it writes nothing (#1141)."""
+    return RuntimeError(
+        f"the applied calibration could not be recorded, so nothing is saved: {type(cause).__name__}: {cause}"
+    )
+
+
+def _not_written(group, cause: Exception) -> RuntimeError:
+    """Remove a half-written calibration record, and the error that says so: no part of a record is left without
+    the rest (#1141)."""
+    _clear_record(group)
+    return RuntimeError(f"the applied calibration could not be written: {type(cause).__name__}: {cause}")
+
+
 def _instrument_record(instrument):
     """The calibration record of a HidraSetup. A record that cannot be built fails the save (#1141): "unknown" is
     never written."""
     try:
         return instrument.calibration_record()
     except Exception as record_err:
-        raise RuntimeError(
-            f"the applied calibration could not be recorded, so nothing is saved: {type(record_err).__name__}: "
-            f"{record_err}"
-        ) from record_err
+        raise _not_recorded(record_err) from record_err
 
 
 def _reduction_record(instrument, reduction_settings):
@@ -173,10 +184,7 @@ def _checked_record(applied):
     try:
         return _prepare_record(applied)
     except Exception as prepare_err:
-        raise RuntimeError(
-            f"the applied calibration could not be recorded, so nothing is saved: {type(prepare_err).__name__}: "
-            f"{prepare_err}"
-        ) from prepare_err
+        raise _not_recorded(prepare_err) from prepare_err
 
 
 def _write_applied_calibration(group, applied):
@@ -200,10 +208,7 @@ def _write_applied_calibration(group, applied):
             if name in prepared:
                 group.create_dataset(name, data=prepared[name], dtype=h5py.string_dtype(encoding="utf-8"))
     except Exception as write_err:
-        _clear_record(group)  # nothing half-written: no attribute or dataset of this record is left
-        raise RuntimeError(
-            f"the applied calibration could not be written: {type(write_err).__name__}: {write_err}"
-        ) from write_err
+        raise _not_written(group, write_err) from write_err
 
 
 class CalibrationMismatchError(ValueError):
@@ -1230,10 +1235,7 @@ class HidraProjectFile:
                 )
                 calibration_group.attrs["calibration_hash"] = applied.content_hash
             except Exception as write_err:
-                _clear_record(calibration_group)  # nothing half-written: no record without its applied calibration
-                raise RuntimeError(
-                    f"the applied calibration could not be written: {type(write_err).__name__}: {write_err}"
-                ) from write_err
+                raise _not_written(calibration_group, write_err) from write_err
 
     def write_mask_source(self, mask_source):
         """Record where the default mask came from in a converted (not yet reduced) file, as the REDUCTION
@@ -1338,13 +1340,15 @@ class HidraProjectFile:
             The record, checked against the hash stored with it.
 
         Raises:
-            RuntimeError: If the file has no such record: reduced before #1141, or never reduced.
+            RuntimeError: If the file has no such record: reduced by PyRS before 3.0, or never reduced.
             ValueError: If the record is corrupt: unreadable, incomplete, an unknown source, or not matching its
                 stored hash.
         """
         where = self._project_h5.filename
         if not self.has_applied_calibration():
-            raise RuntimeError(f"{where}: no applied calibration record (reduced before #1141, or never reduced)")
+            raise RuntimeError(
+                f"{where}: no applied calibration record (reduced by PyRS before 3.0, or never reduced)"
+            )
         group = self._project_h5[HidraConstants.INSTRUMENT][HidraConstants.CALIBRATION]
         try:
             stored = json.loads(_plain(group[_APPLIED_CALIBRATION_DATASET][()]))

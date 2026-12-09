@@ -968,9 +968,9 @@ class HidraWorkspace:
             return None
         try:
             return AppliedCalibration.from_reduction_record(record, workspace=self, where=hidra_file.name)
-        # what from_reduction_record raises for a record it refuses, and what a damaged file's logs or geometry raise
-        # on the way: the file still loads, without a calibration (#1163 review)
-        except (RuntimeError, ValueError, KeyError, IndexError, TypeError) as unusable:
+        # only what from_reduction_record raises for a record it refuses: any other error is a defect in the code,
+        # never turned into "no calibration" (#1163 review, R5)
+        except (RuntimeError, ValueError) as unusable:
             self._log.warning(f"{hidra_file.name}: the applied calibration cannot be rebuilt: {unusable!r}")
             return None
 

@@ -19,8 +19,8 @@ UNKNOWN_ERROR = -2.0  # refined, but the error could not be determined or was lo
 def check_error(name: str, error: float) -> None:
     """Refuse an error that is neither a one-sigma error nor a marker.
 
-    A NaN or infinite error is refused, never read as unknown: only the refinement that wrote it can say what it
-    means (#1163 review).
+    A NaN or infinite error is refused here: a record states its errors. Loading a calibration file takes such an
+    error as -2 (unknown) before the record is built (`HidraSetup.load_calibration_file`, #1163 review).
 
     Args:
         name: What the error belongs to, for the message (e.g. ``"Shift_x"``).

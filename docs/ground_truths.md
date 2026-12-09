@@ -3905,11 +3905,15 @@ callers never compare shift components, rotations, 2θ₀, wavelength or errors 
   - **A load or append that fails part-way leaves no record.** `load_hidra_project` clears the record before it
     reads anything. `append_hidra_project` sets it aside while it appends, and restores it only once the appended
     file's calibration matches, so a failed combine is never labelled with the first file's calibration.
-  - **A calibration file's errors are checked when it is loaded** (`pyrs.core.calibration_errors.check_error`,
-    the record's own rule). A NaN, infinite or other negative error than −1 or −2 is refused, naming the file and
-    the parameter, and never read as −2: only the refinement that wrote it can say what it means.
-  - **An older file whose record cannot be rebuilt still loads**, without a calibration: a damaged file's logs or
-    geometry (KeyError, IndexError, TypeError) are treated like a record the rebuild refuses.
+  - **A calibration file's errors are checked when it is loaded** (user decision, 2026-12-09). A NaN or infinite
+    error (e.g. from a singular covariance) is an error the refinement could not determine: it is taken as −2
+    (unknown), with a warning naming the file and the parameters. Any other negative error than −1 or −2 is
+    refused, naming the file and the parameter (`pyrs.core.calibration_errors.check_error`, the record's rule).
+  - **Rebuilding an older file's record catches only what the rebuild raises for a record it refuses**
+    (`RuntimeError`, `ValueError`; ekapadi R5). Any other error is a defect in the code and is raised, never
+    turned into "no calibration".
+  - **NXstress saves do not check the calibration yet** (#1132): tests in
+    `tests/integration/test_nxstress_viewer_roundtrip.py` pin the gap (ekapadi R1).
   - **A failed CombineRuns `.h5` export** removes the file's record, closes the file and raises its own error, as
     the reduction's save does.
   - **Deferred (DD-37):** FitCalibration stores its fitted wavelength as the uncalibrated one, so a reduction of

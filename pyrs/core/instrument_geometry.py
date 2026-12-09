@@ -11,8 +11,10 @@ import math
 import os
 from typing import Any, Dict
 
+from mantid.kernel import Logger
+
 from pyrs.core.calibration_source import CalibrationSource
-from pyrs.core.calibration_errors import check_error
+from pyrs.core.calibration_errors import UNKNOWN_ERROR, check_error
 from pyrs.core.calibration_status import exit_code
 from pyrs.utilities import checkdatatypes
 from pyrs.utilities.convertdatatypes import to_float, to_int
@@ -183,7 +185,8 @@ class HidraSetup:
         ValueError
             if it is neither a .json nor a .nxs file, a NeXus file would be applied differently, or a JSON file
             gives no wavelength (``Lambda``, #1098: reduction must not apply 0), or its status is not a whole number
-            or an error is not finite or a negative other than -1 or -2 (each naming the file)
+            or an error is a negative other than -1 or -2 (each naming the file). A NaN or infinite error is
+            taken as -2 (unknown), with a warning.
         OSError
             if a .nxs file is not HDF5 (as a malformed .json raises its JSON error)
         """
@@ -196,13 +199,7 @@ class HidraSetup:
             calibration_status = exit_code(status)
         except ValueError as fractional:
             raise ValueError(f"{calibration_file}: {fractional}") from None
-        # checked here, so the refusal names the file; the applied record would refuse them anyway (#1163 review)
-        try:
-            for name, error in shift_error.convert_to_dict().items():
-                check_error(name, float(error))
-            check_error("Lambda", float(wave_length_error))
-        except ValueError as unusable:
-            raise ValueError(f"{calibration_file}: {unusable}") from None
+        shift_error, wave_length_error = _usable_errors(shift_error, wave_length_error, where=str(calibration_file))
         self._geometry_shift, self._geometry_shift_error = shift, shift_error
         self._calibrated_wave_length, self._wave_length_error = float(wave_length), float(wave_length_error)
         self._calibration_status = calibration_status
@@ -365,6 +362,40 @@ def _file_sha256(path):
         return sha.hexdigest()
     except OSError:
         return None
+
+
+def _usable_errors(shift_error, wavelength_error, *, where: str):
+    """A calibration file's errors as reduction records them (#1163 review).
+
+    A NaN or infinite error (e.g. from a singular covariance) is one the refinement could not determine: it becomes
+    -2 (unknown), with a warning naming the file and the parameters. Any other invalid error is refused.
+
+    Args:
+        shift_error: The errors of the 7 calibration values (DENEXDetectorShift).
+        wavelength_error: The wavelength's error.
+        where: The calibration file, for the messages.
+
+    Returns:
+        (shift_error, wavelength_error), with every non-finite error replaced by -2.
+
+    Raises:
+        ValueError: If an error is a negative other than -1 (not refined) or -2 (unknown), naming the file.
+    """
+    errors = {name: float(error) for name, error in shift_error.convert_to_dict().items()}
+    errors["Lambda"] = float(wavelength_error)
+    undetermined = [name for name, error in errors.items() if not math.isfinite(error)]
+    if undetermined:
+        Logger("HidraSetup").warning(
+            f"{where}: the errors of {', '.join(undetermined)} are not finite; recorded as -2 (unknown)"
+        )
+        errors.update({name: UNKNOWN_ERROR for name in undetermined})
+    try:
+        for name, error in errors.items():
+            check_error(name, error)
+    except ValueError as unusable:
+        raise ValueError(f"{where}: {unusable}") from None
+    wavelength_error = errors.pop("Lambda")
+    return DENEXDetectorShift(*errors.values()), wavelength_error
 
 
 def _calibrated_wavelength(workspace, sub_runs=None):

@@ -109,25 +109,39 @@ def test_load_calibration_file_fractional_status_raises(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "key, value, named",
-    [
-        ("error_Rot_x", float("nan"), "Rot_x"),
-        ("error_Shift_y", float("inf"), "Shift_y"),
-        ("error_TTH_0", -0.5, "TTH_0"),
-        ("error_Lambda", float("nan"), "Lambda"),
-    ],
-    ids=["nan", "inf", "negative", "wavelength"],
+    "key, value",
+    [("error_Rot_x", float("nan")), ("error_Shift_y", float("inf")), ("error_Lambda", float("nan"))],
+    ids=["nan", "inf", "wavelength"],
 )
-def test_load_calibration_file_unusable_error_raises(tmp_path, key, value, named):
-    """A calibration file with a NaN, infinite or invalid negative error is refused, naming the file and the
-    parameter, never read as unknown (#1163 review)"""
+def test_load_calibration_file_non_finite_error_is_unknown(tmp_path, key, value):
+    """A NaN or infinite error in a calibration file (e.g. from a singular covariance) is taken as -2, unknown;
+    the other errors are kept (#1163 review)"""
     # Arrange
+    calibration = _calibration_with_status(1)
     calibration_file = tmp_path / "HB2B_CAL_singular.json"
-    calibration_file.write_text(json.dumps(dict(_calibration_with_status(1), **{key: value})))
+    calibration_file.write_text(json.dumps(dict(calibration, **{key: value})))
+    instrument = HidraSetup(DENEXDetectorGeometry(1024, 1024, 0.3 / 1024, 0.3 / 1024, 0.985, False))
+
+    # Act
+    instrument.load_calibration_file(str(calibration_file))
+
+    # Assert
+    errors = dict(
+        {f"error_{name}": error for name, error in instrument.geometry_shift_error.convert_to_dict().items()},
+        error_Lambda=instrument.wavelength_error,
+    )
+    assert errors == {name: (-2.0 if name == key else calibration[name]) for name in errors}
+
+
+def test_load_calibration_file_invalid_negative_error_raises(tmp_path):
+    """A negative error other than -1 or -2 is refused, naming the file and the parameter (#1163 review)"""
+    # Arrange
+    calibration_file = tmp_path / "HB2B_CAL_edited.json"
+    calibration_file.write_text(json.dumps(dict(_calibration_with_status(1), error_TTH_0=-0.5)))
     instrument = HidraSetup(DENEXDetectorGeometry(1024, 1024, 0.3 / 1024, 0.3 / 1024, 0.985, False))
 
     # Act / Assert
-    with pytest.raises(ValueError, match=f"HB2B_CAL_singular.json: {named} error must be >= 0"):
+    with pytest.raises(ValueError, match="HB2B_CAL_edited.json: TTH_0 error must be >= 0"):
         instrument.load_calibration_file(str(calibration_file))
 
 

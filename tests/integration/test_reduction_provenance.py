@@ -452,23 +452,21 @@ def test_older_file_record_is_rebuilt(tmp_path):
 
 
 @pytest.mark.parametrize("raised", [KeyError, IndexError, TypeError])
-def test_older_record_failing_rebuild_still_loads(tmp_path, monkeypatch, raised):
-    """An older record whose rebuild fails on a damaged file's logs or geometry: the file still loads, without a
-    calibration, rather than not at all (#1163 review)"""
+def test_rebuild_defect_is_not_hidden(tmp_path, monkeypatch, raised):
+    """Only a record the rebuild refuses loads without a calibration: any other error in the rebuild is a defect
+    in the code, raised rather than reported as "no calibration" (#1163 review, R5)"""
     # Arrange
     path, _ = _saved(tmp_path, "reduced.h5", REFERENCE)
     _as_written_before_1141(path)
 
     def fail(*args, **kwargs):
-        raise raised("damaged sample log")
+        raise raised("a defect in the rebuild")
 
     monkeypatch.setattr(AppliedCalibration, "from_reduction_record", fail)
 
-    # Act
-    loaded = _loaded(path)
-
-    # Assert
-    assert not loaded.has_applied_calibration()
+    # Act / Assert
+    with pytest.raises(raised, match="a defect in the rebuild"):
+        _loaded(path)
 
 
 def test_older_none_record_is_not_rebuilt(tmp_path):
@@ -586,11 +584,15 @@ def test_differing_l2_stops_before_reducing(monkeypatch):
 
 
 def test_unstatable_calibration_keeps_the_wavelength(tmp_path):
-    """A calibration whose record cannot be built leaves the workspace as it was, wavelength included: the earlier
-    reduction's data, record and wavelength still agree (#1141 review)"""
+    """A calibration that cannot be applied leaves the workspace as it was: the earlier reduction's data, record and
+    wavelength still agree (#1141 review, #1163 review D8)"""
     # Arrange - reduced with REFERENCE, then a file with another wavelength and an invalid error
     reducer, workspace = _reducer(REFERENCE)
     before = (workspace.get_wavelength(True, True), workspace.get_applied_calibration())
+    # copies: the reducer may hand back views of the workspace's arrays
+    data_before = {
+        sub_run: [np.array(a, copy=True) for a in reducer.get_diffraction_data(sub_run)] for sub_run in (1, 2)
+    }
     shift, error, wavelength, wavelength_error, status = read_calibration_json_file(REFERENCE)
     error.center_shift_x = -0.5
     calibration = tmp_path / "HB2B_CAL_bad.json"
@@ -604,6 +606,9 @@ def test_unstatable_calibration_keeps_the_wavelength(tmp_path):
 
     # Assert
     assert (workspace.get_wavelength(True, True), workspace.get_applied_calibration()) == before
+    for sub_run, arrays in data_before.items():
+        for got, expected in zip(reducer.get_diffraction_data(sub_run), arrays):
+            np.testing.assert_array_equal(got, expected)
 
 
 def test_failed_reduction_keeps_the_saved_description(tmp_path, monkeypatch):
