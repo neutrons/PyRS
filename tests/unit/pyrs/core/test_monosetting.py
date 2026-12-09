@@ -21,7 +21,7 @@ def test_monosetting_from_index():
         MonoSetting.getFromIndex(-1)
 
     with pytest.raises(IndexError):
-        MonoSetting.getFromIndex(8)
+        MonoSetting.getFromIndex(7)
 
 
 def test_monosetting_from_rotation():
@@ -35,6 +35,45 @@ def test_monosetting_from_rotation():
 def test_monosetting_conversions():
     assert str(MonoSetting.Si422) == "Si422"
     assert float(MonoSetting.Si422) == 1.540
+
+
+# the ranges of getFromRotation's earlier if-chain (exclusive bounds), which the members' table must keep
+EARLIER_RANGES = {
+    "Si333": (-41.0, -38.0),
+    "Si511": (-4.0, 1.0),
+    "Si422": (-25.0, -14.0),
+    "Si331": (-175.0, -166.0),
+    "Si400": (12.0, 18.0),
+    "Si311": (-13.5, -6.0),
+    "Si220": (-200.0, -177.0),
+}
+
+
+@pytest.mark.parametrize("name, bounds", EARLIER_RANGES.items(), ids=list(EARLIER_RANGES))
+def test_rotation_ranges_are_unchanged(name, bounds):
+    """Each setting is selected inside its earlier range and not at its bounds (#1141 review)"""
+    # Arrange
+    low, high = bounds
+
+    # Act
+    inside = [MonoSetting.getFromRotation(mrot) for mrot in (low + 1e-6, (low + high) / 2, high - 1e-6)]
+
+    # Assert
+    assert inside == [MonoSetting[name]] * 3
+    for bound in bounds:
+        with pytest.raises(ValueError, match="Unable to determine monosetting"):
+            MonoSetting.getFromRotation(bound)
+
+
+def test_si511_is_not_si333():
+    """Si511 is its own setting, with Si333's nominal wavelength (#1141 review): it used to be an alias"""
+    # Act
+    si333, si511 = MonoSetting.getFromRotation(-40.0), MonoSetting.getFromRotation(0.0)
+
+    # Assert
+    assert si333 is not si511 and str(si511) == "Si511"
+    assert float(si333) == float(si511) == 1.452
+    assert set(MonoSetting.__members__) == {setting.name for setting in MonoSetting}  # no member is an alias
 
 
 if __name__ == "__main__":

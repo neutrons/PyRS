@@ -2,12 +2,13 @@
 import logging
 import numpy as np
 from mantid.kernel import Logger
+from pyrs.core.calibration import AppliedCalibration
 from pyrs.dataobjects import HidraConstants, SampleLogs  # type: ignore
 from pyrs.projectfile import HidraProjectFile  # type: ignore
 from pyrs.utilities import checkdatatypes
 from pyrs.utilities.convertdatatypes import to_int, to_text
 from pyrs.utilities.restorable_property import restores
-from typing import Any, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 
 _logger = logging.getLogger(__name__)
 
@@ -46,7 +47,11 @@ class HidraWorkspace:
 
         # instrument
         self._instrument_setup = None
-        self._instrument_geometry_shift = None  # geometry shift
+        self._instrument_geometry_shift = None  # geometry shift: the request for the next reduction
+        # the calibration applied to this workspace's reduced data (#1141): set by reduction or a project-file load
+        self._applied_calibration: Optional[AppliedCalibration] = None
+        # why combining files left the data without one: the files that broke it (#1163 review)
+        self._calibration_mismatches: List[str] = []
 
         # sample logs
         self._sample_logs = SampleLogs()  # sample logs: [log name, sub run] = value
@@ -552,6 +557,8 @@ class HidraWorkspace:
         """
         # Check input
         checkdatatypes.check_type("HIDRA project file", hidra_file, HidraProjectFile)
+        # a load that fails part-way must leave no record, never the previous file's (#1163 review)
+        self.clear_applied_calibration()
         self._project_file_name = hidra_file.name
 
         # create the spectrum map - must exist before loading the counts array.
@@ -603,6 +610,10 @@ class HidraWorkspace:
         # load the wave length
         self._load_wave_length(hidra_file)
 
+        # last: a record rebuilt from an older file needs the sample logs and geometry loaded above
+        self._applied_calibration = self._read_applied_calibration(hidra_file)
+        self._calibration_mismatches = []
+
     def append_hidra_project(self, hidra_file):
         """
         Load HIDRA project file
@@ -614,6 +625,10 @@ class HidraWorkspace:
         # Check input
         checkdatatypes.check_type("HIDRA project file", hidra_file, HidraProjectFile)
         self._project_file_name = hidra_file.name
+        # set aside while the file is appended, and restored only once its calibration matches: a combine that
+        # fails part-way leaves data with no record, never the first file's (#1163 review)
+        before = self._applied_calibration
+        self._applied_calibration = None
 
         # create the spectrum map - must exist before loading the counts array
         append_list = np.arange(len(hidra_file.read_sub_runs())) + 1 + self._sample_logs.subruns.size
@@ -624,6 +639,18 @@ class HidraWorkspace:
 
         # load sample logs
         self._append_sample_logs(hidra_file)
+
+        # the combined data carry one calibration only if every file carries the same (#1141); #1140 refuses.
+        # Read only while the data before it still carry one: it is a second load of the file.
+        if before is not None:
+            appended = self._appended_calibration(hidra_file)
+            if appended is None or not appended.same_calibration_as(before):
+                carries = "no known calibration, unlike" if appended is None else "another calibration than"
+                reason = f"{hidra_file.name} carries {carries} the data before it"
+                self._log.warning(f"{reason}; the combined data record no applied calibration")
+                self._calibration_mismatches.append(reason)
+            else:
+                self._applied_calibration = before
 
         # # load masks
         # self._load_masks(hidra_file)
@@ -912,6 +939,108 @@ class HidraWorkspace:
         :detector_shift: DENEXDetectorShift instance
         """
         self._instrument_geometry_shift = detector_shift
+
+    def _read_applied_calibration(self, hidra_file) -> Optional[AppliedCalibration]:
+        """The calibration a project file's reduced data carry (#1141).
+
+        A file written since #1141 stores it. A file reduced with a calibration file between #1053 and #1141 has it
+        rebuilt from what the file states (:meth:`AppliedCalibration.from_reduction_record`). None when the file
+        records no calibration (reduced before #1053), its record says "unknown" or "none", or it is corrupt or
+        cannot be rebuilt; each is reported. The file still loads: data without a known calibration are refused only
+        where one is needed.
+        """
+        if hidra_file.has_applied_calibration():
+            try:
+                return hidra_file.read_applied_calibration()
+            except ValueError as corrupt:
+                self._log.warning(str(corrupt))
+                return None
+        # written before #1141: rebuilt from its calibration record, if any
+        try:
+            record = hidra_file.read_reduction_provenance()
+        except ValueError as unreadable:  # e.g. a record whose JSON is damaged
+            self._log.warning(f"{hidra_file.name}: the calibration record cannot be read: {unreadable}")
+            return None
+        if "source" not in record:
+            self._log.information(
+                f"{hidra_file.name}: no calibration record (reduced by PyRS before 3.0, or never reduced)"
+            )
+            return None
+        try:
+            return AppliedCalibration.from_reduction_record(record, workspace=self, where=hidra_file.name)
+        # only what from_reduction_record raises for a record it refuses: any other error is a defect in the code,
+        # never turned into "no calibration" (#1163 review, R5)
+        except (RuntimeError, ValueError) as unusable:
+            self._log.warning(f"{hidra_file.name}: the applied calibration cannot be rebuilt: {unusable!r}")
+            return None
+
+    def _appended_calibration(self, hidra_file: HidraProjectFile) -> Optional[AppliedCalibration]:
+        """The calibration an appended project file's data carry, read from that file alone.
+
+        An older file's record is rebuilt from its own sub-runs' logs and its own geometry: the combined workspace
+        holds the first file's geometry, which would give the appended file the first file's distance.
+
+        Returns:
+            The record, or None when the file carries no known calibration.
+        """
+        alone = HidraWorkspace(f"{self._name} (appended {hidra_file.name})")
+        alone.load_hidra_project(hidra_file, load_raw_counts=False, load_reduced_diffraction=False)
+        return alone._applied_calibration
+
+    def set_applied_calibration(self, calibration: AppliedCalibration) -> None:
+        """Record the calibration applied to this workspace's reduced data (#1141).
+
+        Args:
+            calibration: What the reduction applied.
+
+        Raises:
+            TypeError: If `calibration` is not an AppliedCalibration.
+        """
+        if not isinstance(calibration, AppliedCalibration):
+            raise TypeError(f"calibration must be an AppliedCalibration, got {type(calibration).__name__}")
+        self._applied_calibration = calibration
+
+    def clear_applied_calibration(self) -> None:
+        """Forget the applied calibration.
+
+        A reduction calls it before it changes the reduced data, so data a failed reduction leaves behind carry no
+        calibration rather than the earlier one (#1141).
+        """
+        self._applied_calibration = None
+        self._calibration_mismatches = []
+
+    @property
+    def calibration_mismatches(self) -> List[str]:
+        """The appended files that left combined data without a calibration, and why (a copy; empty if none)."""
+        return list(self._calibration_mismatches)
+
+    def has_applied_calibration(self) -> bool:
+        """Whether the calibration applied to this workspace's reduced data is known (#1141)."""
+        return self._applied_calibration is not None
+
+    def get_applied_calibration(self) -> AppliedCalibration:
+        """The calibration applied to this workspace's reduced data (#1141).
+
+        Unlike :meth:`get_detector_shift`, the request for the next reduction, this is what was applied.
+
+        Raises:
+            RuntimeError: If it is not known: the data were neither reduced in this session nor loaded with a
+                calibration record.
+        """
+        if self._applied_calibration is None:
+            origin = f" (from {self._project_file_name})" if self._project_file_name else ""
+            if self._calibration_mismatches:
+                raise RuntimeError(
+                    f"workspace {self._name!r}{origin} has no applied calibration: it combines files whose "
+                    f"calibrations differ ({'; '.join(self._calibration_mismatches)}); data with different "
+                    "calibrations cannot be saved or analysed as one"
+                )
+            raise RuntimeError(
+                f"workspace {self._name!r}{origin} has no applied calibration: it was neither reduced in this session "
+                "nor loaded with a calibration record (reduced by PyRS before 3.0, or without a calibration file by a "
+                '3.0 development version, or an "unknown" or corrupt record); reduce the data again'
+            )
+        return self._applied_calibration
 
     def set_instrument_geometry(self, instrument):
         self._instrument_setup = instrument
@@ -1409,6 +1538,18 @@ class HidraWorkspace:
         """
         self._require_rows_match(sample_logs.subruns.raw_copy(), source="the replacement sample logs")
         self._sample_logs = sample_logs
+
+    def set_nominal_wavelength(self, wavelength: float) -> None:
+        """Set the uncalibrated wavelength of every sub-run, and forget any calibrated one.
+
+        A reduction without a calibration file calls it, so that data reduced again without one are not saved with
+        an earlier calibration file's wavelength (#1163 review).
+
+        Args:
+            wavelength: The nominal wavelength (A) of the run's monochromator setting.
+        """
+        self.set_wavelength(float(wavelength), False)
+        self._wave_length_calibrated_dict = None
 
     def set_wavelength_from_value(self, wavelength):
         """Set the universal wavelength (not per-subrun).

@@ -11,6 +11,8 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
+from pyrs.core.monosetting import MonoSetting
+from pyrs.core.workspaces import HidraWorkspace
 from pyrs.interface.peak_fitting.peak_fitting_model import PeakFittingModel
 from pyrs.peaks.peak_ranges import PeakRangeFileError
 
@@ -164,3 +166,25 @@ def test_save_peak_range_json_bad_table_raises(model, tmp_path, ranges, labels, 
     with pytest.raises(PeakRangeFileError):
         model.save_peak_range_json(str(filename), ranges, labels, d0)
     assert not filename.exists()
+
+
+@pytest.mark.integration  # the model writing through the real SummaryGenerator
+@pytest.mark.parametrize("mrot, name", [(0.0, "Si511"), (-20.0, "Si422")], ids=["Si511", "Si422"])
+def test_export_csv_header_names_the_monochromator(tmp_path, mrot, name):
+    """The CSV header holds the nominal wavelength as a number and the setting's own name (#1163 review: a
+    MonoSetting's value is no longer its wavelength, and Si511 is no longer named Si333)"""
+    # Arrange
+    workspace = HidraWorkspace("ws")
+    workspace.set_sample_log("mrot", np.array([1]), np.array([mrot]))
+    peak_fit_model = PeakFittingModel(peak_fit_core=MagicMock())
+    peak_fit_model.hidra_workspace = workspace
+    peak_fit_model.fit_result = MagicMock(peakcollections=[])
+    csv_file = tmp_path / "summary.csv"
+
+    # Act
+    peak_fit_model.export_csv(str(csv_file))
+
+    # Assert
+    header = csv_file.read_text().splitlines()
+    assert f"# Monochromator Setting = {name}" in header
+    assert f"# Monochromator wavelength = {float(MonoSetting[name])}" in header

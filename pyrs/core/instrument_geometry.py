@@ -9,8 +9,22 @@ import hashlib
 import json
 import math
 import os
+from typing import Any, Dict
+
+from mantid.kernel import Logger
+
+from pyrs.core.calibration_source import CalibrationSource
+from pyrs.core.calibration_errors import UNKNOWN_ERROR, check_error
+from pyrs.core.calibration_status import exit_code
 from pyrs.utilities import checkdatatypes
 from pyrs.utilities.convertdatatypes import to_float, to_int
+
+# the calibration JSON's keys of the detector shift, rotations and 2theta_0, in DENEXDetectorShift's order
+_SHIFT_KEYS = ("Shift_x", "Shift_y", "Shift_z", "Rot_x", "Rot_y", "Rot_z", "TTH_0")
+
+# the `lambda_source` of a workspace calibration whose workspace has no calibrated wavelength: reduction then uses
+# the nominal one; read back by pyrs.core.calibration to rebuild older records (#1141)
+NO_WORKSPACE_WAVELENGTH = "workspace has no calibrated wavelength: not recorded"
 
 
 class HidraSetup:
@@ -44,7 +58,7 @@ class HidraSetup:
         self._geometry_shift_error = None
         self._wave_length_error = None
         self._calibration_status = None
-        self._calibration_source = "none"
+        self._calibration_source = CalibrationSource.NONE
         self._calibration_file = None
         self._calibration_file_sha256 = None
         self._calibration_created = None
@@ -131,8 +145,8 @@ class HidraSetup:
         return self._calibration_status
 
     @property
-    def calibration_source(self):
-        """Where the applied calibration came from: ``"file"``, ``"workspace"`` or ``"none"``."""
+    def calibration_source(self) -> CalibrationSource:
+        """Where the applied calibration came from (#1141)."""
         return self._calibration_source
 
     @property
@@ -173,7 +187,9 @@ class HidraSetup:
             if the file cannot be read as a calibration (as read_calibration_file)
         ValueError
             if it is neither a .json nor a .nxs file, a NeXus file would be applied differently, or a JSON file
-            gives no wavelength (``Lambda``, #1098: reduction must not apply 0)
+            gives no wavelength (``Lambda``, #1098: reduction must not apply 0), or its status is not a whole number
+            or an error is a negative other than -1 or -2 (each naming the file). A NaN or infinite error is
+            taken as -2 (unknown), with a warning.
         OSError
             if a .nxs file is not HDF5 (as a malformed .json raises its JSON error)
         """
@@ -182,10 +198,15 @@ class HidraSetup:
         shift, shift_error, wave_length, wave_length_error, status = calibration_file_io.read_calibration_file(
             calibration_file
         )
+        try:
+            calibration_status = exit_code(status)
+        except ValueError as fractional:
+            raise ValueError(f"{calibration_file}: {fractional}") from None
+        shift_error, wave_length_error = _usable_errors(shift_error, wave_length_error, where=str(calibration_file))
         self._geometry_shift, self._geometry_shift_error = shift, shift_error
         self._calibrated_wave_length, self._wave_length_error = float(wave_length), float(wave_length_error)
-        self._calibration_status = int(status)
-        self._calibration_source = "file"
+        self._calibration_status = calibration_status
+        self._calibration_source = CalibrationSource.FILE
         self._calibration_file = str(calibration_file)
         self._calibration_file_sha256 = _file_sha256(calibration_file)
         self._lambda_source = "calibration file"
@@ -223,7 +244,7 @@ class HidraSetup:
         self._geometry_shift = workspace.get_detector_shift()
         self._geometry_shift_error = None
         self._calibration_status = None
-        self._calibration_source = "workspace"
+        self._calibration_source = CalibrationSource.WORKSPACE
         self._calibrated_wave_length, self._lambda_source = _calibrated_wavelength(workspace, sub_runs)
         self._wave_length_error = None
         self._take_geometry(self._geometry_setup, "run")
@@ -254,7 +275,7 @@ class HidraSetup:
     def calibration_record(self):
         """Everything about the applied calibration, for the project file (HidraProjectFile)."""
         record = {
-            "source": self._calibration_source,
+            "source": self._calibration_source.value,
             "calibration": self.calibration_dict(),
             "calibration_file": self._calibration_file,
             "calibration_file_sha256": self._calibration_file_sha256,
@@ -272,12 +293,31 @@ class HidraSetup:
             record["run_geometry"] = calibration_file_io.geometry_to_dict(self._geometry_setup)
         return {key: value for key, value in record.items() if value is not None}
 
-    def set_calibration_record(self, record):
-        """Restore the applied calibration from a :meth:`calibration_record` (e.g. read from a project file)."""
+    def set_calibration_record(self, record: Dict[str, Any], *, where: str) -> None:
+        """Restore the applied calibration from a :meth:`calibration_record` (e.g. read from a project file).
+
+        Args:
+            record: The record.
+            where: The file it was read from, for the error message.
+
+        Raises:
+            ValueError: If its source is missing or is not a :class:`CalibrationSource` (e.g. ``"unknown"``): a
+                calibration that cannot be stated is rejected, never read as none (#1141). Also if a ``file``
+                source holds no calibration with a ``Status``, or a ``workspace`` source no shift (#1163 review).
+        """
         from pyrs.utilities import calibration_file_io
 
+        source = CalibrationSource.from_stored(record.get("source"), where=where)
         calibration = record.get("calibration")
-        self._calibration_source = record.get("source", "none")
+        if source is CalibrationSource.FILE and not (isinstance(calibration, dict) and "Status" in calibration):
+            raise ValueError(f"{where}: calibration record with source 'file' holds no calibration with a Status")
+        if source is CalibrationSource.WORKSPACE:
+            if not isinstance(calibration, dict):
+                raise ValueError(f"{where}: calibration record with source 'workspace' holds no detector shift")
+            missing = [key for key in _SHIFT_KEYS if key not in calibration]
+            if missing:
+                raise ValueError(f"{where}: workspace calibration record lacks {', '.join(missing)}")
+        self._calibration_source = source
         self._calibration_file = record.get("calibration_file")
         self._calibration_file_sha256 = record.get("calibration_file_sha256")
         self._calibration_created = record.get("created")
@@ -297,19 +337,15 @@ class HidraSetup:
             shift, shift_error, wave_length, wave_length_error, status = calibration_file_io.calibration_from_dict(
                 calibration, self._calibration_file or ""
             )
+            try:
+                calibration_status = exit_code(status)
+            except ValueError as fractional:
+                raise ValueError(f"{where}: {fractional}") from None
             self._geometry_shift, self._geometry_shift_error = shift, shift_error
             self._calibrated_wave_length, self._wave_length_error = float(wave_length), float(wave_length_error)
-            self._calibration_status = int(status)
+            self._calibration_status = calibration_status
         else:  # a workspace shift: values only
-            self._geometry_shift = DENEXDetectorShift(
-                calibration["Shift_x"],
-                calibration["Shift_y"],
-                calibration["Shift_z"],
-                calibration["Rot_x"],
-                calibration["Rot_y"],
-                calibration["Rot_z"],
-                calibration["TTH_0"],
-            )
+            self._geometry_shift = DENEXDetectorShift(*(calibration[key] for key in _SHIFT_KEYS))
             self._geometry_shift_error = self._wave_length_error = self._calibration_status = None
             wave_length = calibration.get("Lambda")
             self._calibrated_wave_length = None if wave_length is None or math.isnan(wave_length) else wave_length
@@ -327,15 +363,62 @@ def _file_sha256(path):
         return None
 
 
+def _usable_errors(shift_error, wavelength_error, *, where: str):
+    """A calibration file's errors as reduction records them (#1163 review).
+
+    A NaN or infinite error (e.g. from a singular covariance) is one the refinement could not determine: it becomes
+    -2 (unknown), with a warning naming the file and the parameters. Any other invalid error is refused.
+
+    Args:
+        shift_error: The errors of the 7 calibration values (DENEXDetectorShift).
+        wavelength_error: The wavelength's error.
+        where: The calibration file, for the messages.
+
+    Returns:
+        (shift_error, wavelength_error), with every non-finite error replaced by -2.
+
+    Raises:
+        ValueError: If an error is a negative other than -1 (not refined) or -2 (unknown), naming the file.
+    """
+    errors = {name: float(error) for name, error in shift_error.convert_to_dict().items()}
+    errors["Lambda"] = float(wavelength_error)
+    undetermined = [name for name, error in errors.items() if not math.isfinite(error)]
+    if undetermined:
+        Logger("HidraSetup").warning(
+            f"{where}: the errors of {', '.join(undetermined)} are not finite; recorded as -2 (unknown)"
+        )
+        errors.update({name: UNKNOWN_ERROR for name in undetermined})
+    try:
+        for name, error in errors.items():
+            check_error(name, error)
+    except ValueError as unusable:
+        raise ValueError(f"{where}: {unusable}") from None
+    wavelength_error = errors.pop("Lambda")
+    return DENEXDetectorShift(*errors.values()), wavelength_error
+
+
 def _calibrated_wavelength(workspace, sub_runs=None):
-    """The workspace's calibrated wavelength if every sub-run has the same one, and where it came from."""
+    """The workspace's calibrated wavelength, and where it came from; None when the workspace has none.
+
+    Raises:
+        ValueError: If the workspace has calibrated wavelengths that cannot be stated as one value: they differ
+            between the sub-runs, are not finite, or cannot be read (#1163 review). Recording the nominal
+            wavelength for them would state a wavelength the data were not processed with.
+    """
     sub_runs = list(sub_runs) if sub_runs is not None else list(workspace.get_sub_runs())
     try:
         values = {float(workspace.get_wavelength(True, True, sub_run=int(s))) for s in sub_runs}
-    except (KeyError, RuntimeError, TypeError, ValueError):
-        return None, "workspace has no calibrated wavelength: not recorded"
-    if len(values) != 1:
-        return None, "workspace calibrated wavelength differs between sub-runs: not recorded"
+    except RuntimeError:  # get_wavelength: the workspace has no calibrated wavelength
+        return None, NO_WORKSPACE_WAVELENGTH
+    except (KeyError, TypeError, ValueError) as unreadable:
+        raise ValueError(
+            f"the calibrated wavelength of the workspace's sub-runs {sub_runs} cannot be read: {unreadable!r}"
+        ) from None
+    if len(values) != 1 or not all(math.isfinite(value) for value in values):
+        raise ValueError(
+            f"the workspace's calibrated wavelength is not one finite value for sub-runs {sub_runs}: "
+            f"{sorted(values)}; its calibration cannot be stated"
+        )
     return values.pop(), "workspace calibrated wavelength"
 
 

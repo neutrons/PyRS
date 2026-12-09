@@ -100,13 +100,10 @@ def convertMantidToProject(nexusfile, projectfile, skippable, mask_file_name=Non
     return hidra_ws
 
 
-def addPowderToProject(projectfile, calibration_file=None, sub_runs=None):
-    checkFileExists(projectfile, feedback="assert")
-
-    # extract the powder patterns and add them to the project file
+def addPowderToProject(hidra_ws, projectfile, calibration_file=None, sub_runs=None):
+    """Reduce a converted run and save it as `projectfile`: reduction starts from NeXus, never a project file"""
     reducer = ReductionApp()
-    # TODO should add versions for testing arguments: instrument_file, calibration_file, mask, sub_runs
-    reducer.load_project_file(projectfile)
+    reducer.load_hidra_workspace(hidra_ws)
     reducer.reduce_data(sub_runs=sub_runs, instrument_file=None, calibration_file=calibration_file, mask=None)
     reducer.save_diffraction_data(projectfile)
 
@@ -157,7 +154,7 @@ def test_nexus_to_project(nexusfile, projectfile):
         np.testing.assert_allclose(durations, [10, 5, 10, 17], atol=0.1)
 
     # extract the powder patterns and add them to the project file
-    addPowderToProject(projectfile)
+    addPowderToProject(test_hidra_ws, projectfile)
 
 
 @pytest.mark.parametrize(
@@ -374,17 +371,17 @@ def test_split_log_time_average():
 
 
 @pytest.mark.parametrize(
-    "project_file, van_project_file, target_project_file",
-    [("tests/data/HB2B_938.h5", "tests/data/HB2B_931.h5", "HB2B_938_van.h5")],
+    "nexus_file, van_project_file, target_project_file",
+    [("tests/data/HB2B_938.nxs.h5", "tests/data/HB2B_931.h5", "HB2B_938_van.h5")],
     ids=["HB2B_938V"],
 )
-def test_apply_vanadium(project_file, van_project_file, target_project_file):
+def test_apply_vanadium(nexus_file, van_project_file, target_project_file):
     """Test applying vanadium to the raw data in project file
 
     Parameters
     ----------
-    project_file : str
-        raw HiDRA project file to convert to 2theta pattern
+    nexus_file : str
+        NeXus run to convert to 2theta pattern
     van_project_file : str
         raw HiDra vanadium file
     target_project_file : str
@@ -395,14 +392,14 @@ def test_apply_vanadium(project_file, van_project_file, target_project_file):
 
     """
     # Check files' existence
-    checkFileExists(project_file, feedback="assert")
+    checkFileExists(nexus_file, feedback="assert")
     checkFileExists(van_project_file, feedback="assert")
 
     # Load data
     # extract the powder patterns and add them to the project file
     reducer = ReductionApp()
     # instrument_file, calibration_file, mask, sub_runs
-    reducer.load_project_file(project_file)
+    reducer.load_hidra_workspace(NeXusConvertingApp(nexus_file, None).convert())
     reducer.reduce_data(
         sub_runs=None, instrument_file=None, calibration_file=None, mask=None, van_file=van_project_file, num_bins=950
     )
@@ -432,7 +429,7 @@ def test_apply_mantid_mask():
 
     # Convert the nexus file to a project file and do the "simple" checks
     no_mask_reducer = ReductionApp()
-    no_mask_reducer.load_project_file(no_mask_project_file)
+    no_mask_reducer.load_hidra_workspace(no_mask_hidra_ws)
     no_mask_reducer.reduce_data(
         sub_runs=None, instrument_file=None, calibration_file=None, mask=None, van_file=None, num_bins=950
     )
@@ -453,7 +450,7 @@ def test_apply_mantid_mask():
     )
 
     reducer = ReductionApp()
-    reducer.load_project_file(project_file)
+    reducer.load_hidra_workspace(masked_hidra_ws)
     # convert to diffraction pattern with mask
     reducer.reduce_data(
         sub_runs=None, instrument_file=None, calibration_file=None, mask=mask_array, van_file=None, num_bins=950
@@ -486,8 +483,8 @@ def test_reduce_with_calibration():
     project = os.path.join(os.getcwd(), project)
     try:
         # convert from NeXus to powder pattern
-        _ = convertNeXusToProject(nexus, project, True, mask_file_name=mask)
-        addPowderToProject(project, calibration_file=calibration)
+        hidra_ws = convertNeXusToProject(nexus, project, True, mask_file_name=mask)
+        addPowderToProject(hidra_ws, project, calibration_file=calibration)
 
         # load file
         verify_project = HidraProjectFile(project, HidraProjectFileMode.READONLY)
@@ -516,7 +513,7 @@ def test_reduce_data_with_unconverged_calibration_status_raises(tmp_path):
     bad_calibration_file.write_text(json.dumps(calib_dict))
 
     reducer = ReductionApp()
-    reducer.load_project_file("tests/data/HB2B_1017.h5")
+    reducer.load_hidra_workspace(NeXusConvertingApp("tests/data/HB2B_1017.nxs.h5", None).convert())
 
     # Act / Assert
     with pytest.raises(RuntimeError, match="never successfully refined"):

@@ -9,6 +9,8 @@ import pytest
 import json
 import mantid
 
+from tests.util.project_file_helpers import write_strain_project
+
 mantid_version = mantid._version_str().split(".")
 
 old_mantid = True
@@ -18,9 +20,26 @@ if (int(mantid_version[0]) > 5) or (int(mantid_version[0]) == 5 and int(mantid_v
 wait = 100
 
 
+@pytest.fixture(scope="module")
+def strain_data_dir(tmp_path_factory, test_data_dir) -> str:
+    """A folder ending in tests/data with project files under the historic names: each run's sample positions and
+    run number, synthetic peaks (d-reference 1.0) and a calibration record. The historic files record no
+    calibration, which stress/strain analysis refuses (#1141); the grid, line counts and names asserted below come
+    from the positions and run numbers, which are copied. HB2B_1423.h5 has no peaks, as the historic one."""
+    folder = tmp_path_factory.mktemp("synthetic") / "tests" / "data"
+    folder.mkdir(parents=True)
+    for run, tags in ((1320, ("peak0",)), (1327, ("peak0", "peak1")), (1328, ("peak0", "peak1")), (1423, ())):
+        write_strain_project(
+            folder / f"HB2B_{run}.h5",
+            positions_from=os.path.join(test_data_dir, f"HB2B_{run}.h5"),
+            peak_tags={tag: 1.0 for tag in tags},
+        )
+    return str(folder)
+
+
 # This is a test of the model component of the strain/stress viewer
 @pytest.mark.integration
-def test_model(tmpdir, test_data_dir):
+def test_model(tmpdir, test_data_dir, strain_data_dir):
     model = Model()
 
     assert model.selectedPeak is None
@@ -34,11 +53,11 @@ def test_model(tmpdir, test_data_dir):
     assert model.validate_selection("33") == "e33 file hasn't been loaded"
 
     # load file without fitted peaks
-    model.e11 = os.path.join(test_data_dir, "HB2B_1423.h5")
+    model.e11 = os.path.join(strain_data_dir, "HB2B_1423.h5")
     assert model.validate_selection("11") == "e11 contains no peaks, fit peaks first"
 
     # load file with fitted peaks
-    model.e11 = os.path.join(test_data_dir, "HB2B_1320.h5")
+    model.e11 = os.path.join(strain_data_dir, "HB2B_1320.h5")
     assert len(model.e11) == 1
     assert model.e11[0].name == "11"
     assert model.peakTags == ["peak0"]
@@ -73,7 +92,7 @@ def test_model(tmpdir, test_data_dir):
         model.calculate_stress("in-plane-stress", 200, 0.3, (1.08, 0))
     assert "None is not a _StrainField object" in str(exception_info.value)
 
-    model.e22 = os.path.join(test_data_dir, "HB2B_1320.h5")
+    model.e22 = os.path.join(strain_data_dir, "HB2B_1320.h5")
     assert len(model.e22) == 1
     assert model.e22[0].name == "22"
 
@@ -185,7 +204,7 @@ def test_model(tmpdir, test_data_dir):
     assert d0["d0_error"] == 0
     assert len(data) == 0
 
-    model.e33 = os.path.join(test_data_dir, "HB2B_1320.h5")
+    model.e33 = os.path.join(strain_data_dir, "HB2B_1320.h5")
     assert len(model.e33) == 1
     assert model.e33[0].name == "33"
 
@@ -322,7 +341,7 @@ def test_model(tmpdir, test_data_dir):
 
     # Check message when 22 is loaded without 11
     model = Model()
-    model.e22 = os.path.join(test_data_dir, "HB2B_1320.h5")
+    model.e22 = os.path.join(strain_data_dir, "HB2B_1320.h5")
     assert model.e22 is not None
     assert model.validate_selection("22") == "e11 is not loaded, the peak tags from this file will be used"
 
@@ -332,12 +351,12 @@ def test_model(tmpdir, test_data_dir):
 
     # Check set_workspace, this is what is called by the controller
     model.e11 == []
-    model.set_workspaces("11", os.path.join(test_data_dir, "HB2B_1320.h5"))
+    model.set_workspaces("11", os.path.join(strain_data_dir, "HB2B_1320.h5"))
     model.e11 is not None
 
 
 @pytest.mark.integration
-def test_model_multiple_files(tmpdir, test_data_dir):
+def test_model_multiple_files(tmpdir, test_data_dir, strain_data_dir):
     model = Model()
 
     assert model.selectedPeak is None
@@ -347,7 +366,7 @@ def test_model_multiple_files(tmpdir, test_data_dir):
     assert model._stress is None
 
     # load 2 files with fitted peaks
-    model.e11 = [os.path.join(test_data_dir, name) for name in ("HB2B_1327.h5", "HB2B_1328.h5")]
+    model.e11 = [os.path.join(strain_data_dir, name) for name in ("HB2B_1327.h5", "HB2B_1328.h5")]
     assert len(model.e11) == 2
     assert model.e11[0].name == "11"
     assert model.e11[1].name == "11"
@@ -384,7 +403,7 @@ def test_model_multiple_files(tmpdir, test_data_dir):
         model.calculate_stress("in-plane-stress", 200, 0.3, (1.05, 0))
     assert "None is not a _StrainField object" in str(exception_info.value)
 
-    model.e22 = [os.path.join(test_data_dir, name) for name in ("HB2B_1327.h5", "HB2B_1328.h5")]
+    model.e22 = [os.path.join(strain_data_dir, name) for name in ("HB2B_1327.h5", "HB2B_1328.h5")]
     assert len(model.e22) == 2
     assert model.e22[0].name == "22"
     assert model.e22[1].name == "22"
@@ -471,7 +490,7 @@ def test_model_multiple_files(tmpdir, test_data_dir):
     model.write_stress_to_csv(str(filename), True)
     assert len(open(filename).readlines()) == 318
 
-    model.e33 = os.path.join(test_data_dir, "HB2B_1327.h5")
+    model.e33 = os.path.join(strain_data_dir, "HB2B_1327.h5")
     assert len(model.e33) == 1
     assert model.e33[0].name == "33"
     model._e33_strain.set_d_reference((1.05, 0))
@@ -504,11 +523,11 @@ def test_model_multiple_files(tmpdir, test_data_dir):
 
 
 @pytest.mark.integration
-def test_model_from_json(tmpdir, test_data_dir):
+def test_model_from_json(tmpdir, test_data_dir, strain_data_dir):
     model_json = dict()
     model_json["stress_case"] = "in-plane-stress"
-    model_json["filenames_11"] = [os.path.join(test_data_dir, "HB2B_1320.h5")]
-    model_json["filenames_22"] = [os.path.join(test_data_dir, "HB2B_1320.h5")]
+    model_json["filenames_11"] = [os.path.join(strain_data_dir, "HB2B_1320.h5")]
+    model_json["filenames_22"] = [os.path.join(strain_data_dir, "HB2B_1320.h5")]
     model_json["filenames_33"] = []
     model_json["peak_tag"] = "peak0"
     model_json["youngs_modulus"] = 200
@@ -580,14 +599,14 @@ def test_model_from_json(tmpdir, test_data_dir):
 
     model_json["stress_case"] = "diagonal"
     model_json["filenames_11"] = [
-        os.path.join(test_data_dir, "HB2B_1327.h5"),
-        os.path.join(test_data_dir, "HB2B_1328.h5"),
+        os.path.join(strain_data_dir, "HB2B_1327.h5"),
+        os.path.join(strain_data_dir, "HB2B_1328.h5"),
     ]
     model_json["filenames_22"] = [
-        os.path.join(test_data_dir, "HB2B_1327.h5"),
-        os.path.join(test_data_dir, "HB2B_1328.h5"),
+        os.path.join(strain_data_dir, "HB2B_1327.h5"),
+        os.path.join(strain_data_dir, "HB2B_1328.h5"),
     ]
-    model_json["filenames_33"] = [os.path.join(test_data_dir, "HB2B_1327.h5")]
+    model_json["filenames_33"] = [os.path.join(strain_data_dir, "HB2B_1327.h5")]
     model_json["d0"] = {"d0": 1.0123, "d0_error": 0.000123}
 
     json_filename4 = tmpdir.join("model4.json")
@@ -619,7 +638,7 @@ def strain_stress_window(qtbot):
 @pytest.mark.skipif(old_mantid, reason="Need mantid version >= 5.1")
 @pytest.mark.gui
 @pytest.mark.integration
-def test_stress_strain_viewer(strain_stress_window):
+def test_stress_strain_viewer(strain_stress_window, strain_data_dir):
     window, qtbot = strain_stress_window
 
     window.show()
@@ -641,7 +660,7 @@ def test_stress_strain_viewer(strain_stress_window):
     # Browse e11 Data File ...
     # wait until dialog is loaded then handle it, this is required
     # because the dialog is modal
-    QtCore.QTimer.singleShot(500, functools.partial(handle_dialog, "tests/data/HB2B_1320.h5"))
+    QtCore.QTimer.singleShot(500, functools.partial(handle_dialog, os.path.join(strain_data_dir, "HB2B_1320.h5")))
     qtbot.mouseClick(window.fileLoading.file_load_e11.browse_button, QtCore.Qt.LeftButton)
 
     qtbot.wait(wait)
@@ -659,7 +678,7 @@ def test_stress_strain_viewer(strain_stress_window):
     # Browse e22 Data File ...
     # wait until dialog is loaded then handle it, this is required
     # because the dialog is modal
-    QtCore.QTimer.singleShot(500, functools.partial(handle_dialog, "tests/data/HB2B_1320.h5"))
+    QtCore.QTimer.singleShot(500, functools.partial(handle_dialog, os.path.join(strain_data_dir, "HB2B_1320.h5")))
     qtbot.mouseClick(window.fileLoading.file_load_e22.browse_button, QtCore.Qt.LeftButton)
 
     qtbot.wait(wait)
@@ -697,7 +716,7 @@ def test_stress_strain_viewer(strain_stress_window):
     # Browse e33 Data File ...
     # wait until dialog is loaded then handle it, this is required
     # because the dialog is modal
-    QtCore.QTimer.singleShot(500, functools.partial(handle_dialog, "tests/data/HB2B_1320.h5"))
+    QtCore.QTimer.singleShot(500, functools.partial(handle_dialog, os.path.join(strain_data_dir, "HB2B_1320.h5")))
     qtbot.mouseClick(window.fileLoading.file_load_e33.browse_button, QtCore.Qt.LeftButton)
 
     qtbot.wait(wait)
@@ -717,9 +736,9 @@ def test_stress_strain_viewer(strain_stress_window):
     window.hide()
 
 
-def _plotted_slice_viewer(window):
-    """Plot e11 of `HB2B_1320.h5` in the 2D tab and return its SliceViewer."""
-    window.model.e11 = "tests/data/HB2B_1320.h5"
+def _plotted_slice_viewer(window, strain_data_dir):
+    """Plot e11 of the synthetic `HB2B_1320.h5` in the 2D tab and return its SliceViewer."""
+    window.model.e11 = os.path.join(strain_data_dir, "HB2B_1320.h5")
     window.model.selectedPeak = "peak0"
     window.update_plot()
     slice_viewer = window.viz_tab.strainSliceViewer
@@ -730,13 +749,13 @@ def _plotted_slice_viewer(window):
 @pytest.mark.skipif(old_mantid, reason="Need mantid version >= 5.1")
 @pytest.mark.gui
 @pytest.mark.integration
-def test_dropped_slice_viewer_releases_its_observer(strain_stress_window):
+def test_dropped_slice_viewer_releases_its_observer(strain_stress_window, strain_data_dir):
     """A SliceViewer the viewer drops is closed, which unregisters its ADS
     observer. It used to be only removed: its observer stayed registered for the
     rest of the session, and fired on its deleted view when the ADS was cleared."""
     # Arrange
     window, _qtbot = strain_stress_window
-    dropped = _plotted_slice_viewer(window)
+    dropped = _plotted_slice_viewer(window, strain_data_dir)
 
     # Act
     window.viz_tab.set_ws(None, None)
@@ -750,12 +769,12 @@ def test_dropped_slice_viewer_releases_its_observer(strain_stress_window):
 @pytest.mark.skipif(old_mantid, reason="Need mantid version >= 5.1")
 @pytest.mark.gui
 @pytest.mark.integration
-def test_closing_window_releases_slice_viewer(strain_stress_window):
+def test_closing_window_releases_slice_viewer(strain_stress_window, strain_data_dir):
     """Closing the window closes its SliceViewer: a window's `closeEvent` does not
     reach the widgets inside it."""
     # Arrange
     window, _qtbot = strain_stress_window
-    slice_viewer = _plotted_slice_viewer(window)
+    slice_viewer = _plotted_slice_viewer(window, strain_data_dir)
 
     # Act
     window.close()

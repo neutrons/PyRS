@@ -263,6 +263,10 @@ class PeakFittingModel(QObject):
                 "  Use File > Save as NXstress... instead."
             )
 
+        # data without a known calibration are not saved as .h5, checked before any file is copied or written
+        # (#1141); the NXstress save above does not check yet: #1132 writes and checks the calibration there
+        self.hidra_workspace.get_applied_calibration()
+
         # An empty name means "update the loaded file in place", as documented.
         if out_file_name and self._curr_file_name != out_file_name:
             copyfile(self._curr_file_name, out_file_name)
@@ -293,7 +297,7 @@ class PeakFittingModel(QObject):
         generator.setHeaderInformation(
             {
                 "cal_wavelength": self.hidra_workspace.get_wavelength(False, False),
-                "mono_wavelength": monosetting.value,
+                "mono_wavelength": float(monosetting),
                 "mono_setting": monosetting.name,
                 "cal_file": self.hidra_workspace.calibration_file,
             }

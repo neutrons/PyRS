@@ -64,7 +64,7 @@ class TestPeakFittingViewerRoundtrip:
         tmp_path: Path,
     ) -> None:
         ws = minimal_HidraWorkspace(sub_runs=[1, 2, 3], with_instrument=True)
-        project_path = write_minimal_h5_project(ws, filename="source.h5", with_instrument=True)
+        project_path = write_minimal_h5_project(ws, filename="source.h5", with_instrument=True, with_calibration=True)
 
         model = PeakFittingModel(PyRsCore())
         model.load_hidra_project([str(project_path)])
@@ -121,7 +121,7 @@ class TestTextureFittingViewerRoundtrip:
         tmp_path: Path,
     ) -> None:
         ws = minimal_HidraWorkspace(sub_runs=[1, 2, 3], with_instrument=True)
-        project_path = write_minimal_h5_project(ws, filename="source.h5", with_instrument=True)
+        project_path = write_minimal_h5_project(ws, filename="source.h5", with_instrument=True, with_calibration=True)
 
         model = TextureFittingModel(None)
         model.load_hidra_project_file(str(project_path))
@@ -150,8 +150,12 @@ class TestCombineRunsViewerRoundtrip:
         # open-questions/03-combine-runs-nxstress.md Q1.
         ws1 = minimal_HidraWorkspace(sub_runs=[1, 2, 3], name="run1", with_masks=True)
         ws2 = minimal_HidraWorkspace(sub_runs=[1, 2, 3], name="run2", with_masks=True)
-        project_path_1 = write_minimal_h5_project(ws1, filename="run1.h5", with_instrument=True, with_masks=True)
-        project_path_2 = write_minimal_h5_project(ws2, filename="run2.h5", with_instrument=True, with_masks=True)
+        project_path_1 = write_minimal_h5_project(
+            ws1, filename="run1.h5", with_instrument=True, with_masks=True, with_calibration=True
+        )
+        project_path_2 = write_minimal_h5_project(
+            ws2, filename="run2.h5", with_instrument=True, with_masks=True, with_calibration=True
+        )
 
         model = CombineRunsModel()
         model.combine_project_files([str(project_path_1), str(project_path_2)])
@@ -229,13 +233,86 @@ class TestCombineRunsViewerRoundtrip:
         tmp_path: Path,
     ) -> None:
         ws1 = minimal_HidraWorkspace(sub_runs=[1, 2, 3], name="run1")
-        project_path_1 = write_minimal_h5_project(ws1, filename="run1.h5", with_instrument=True)
+        project_path_1 = write_minimal_h5_project(ws1, filename="run1.h5", with_instrument=True, with_calibration=True)
 
         model = CombineRunsModel()
         model.combine_project_files([str(project_path_1)])
 
         out_path = tmp_path / "combined.h5"
         model.export_project_files(str(out_path))
+        assert out_path.exists()
+
+
+class TestNXstressSavesSkipTheCalibrationCheck:
+    """NXstress saves do not check for a known calibration yet, unlike .h5 saves (#1163 review, R1): #1132 writes
+    and checks the calibration in NXstress. These tests pin today's gap; #1132 turns them into refusals."""
+
+    def test_peak_fitting_nxstress_save_without_calibration(
+        self,
+        minimal_HidraWorkspace: Callable[..., HidraWorkspace],
+        minimal_PeakCollection: Callable[..., PeakCollection],
+        tmp_path: Path,
+    ) -> None:
+        # Arrange
+        ws = minimal_HidraWorkspace(sub_runs=[1, 2, 3], with_instrument=True, with_masks=True)
+        assert not ws.has_applied_calibration()
+        model = PeakFittingModel(PyRsCore())
+        model.hidra_workspace = ws
+        model.fit_result = FitResult(
+            peakcollections=[minimal_PeakCollection(N_subrun=3)], fitted=None, difference=None
+        )
+        model._project_name = "test_project"
+        out_path = tmp_path / "uncalibrated.nxs"
+
+        # Act
+        model.save_fit_result(str(out_path))
+
+        # Assert
+        assert out_path.exists()
+
+    def test_texture_fitting_nxstress_save_without_calibration(
+        self,
+        minimal_HidraWorkspace: Callable[..., HidraWorkspace],
+        minimal_PeakCollection: Callable[..., PeakCollection],
+        tmp_path: Path,
+    ) -> None:
+        # Arrange
+        ws = minimal_HidraWorkspace(sub_runs=[1, 2, 3], with_instrument=True, with_masks=True)
+        assert not ws.has_applied_calibration()
+        model = TextureFittingModel(None)
+        model.ws = ws
+        fit_result = FitResult(peakcollections=[minimal_PeakCollection(N_subrun=3)], fitted=None, difference=None)
+        out_path = tmp_path / "uncalibrated.nxs"
+
+        # Act
+        model.save_fit_result(str(out_path), fit_result=fit_result)
+
+        # Assert
+        assert out_path.exists()
+
+    def test_combine_runs_nxstress_export_without_calibration(
+        self,
+        write_minimal_h5_project: Callable[..., Path],
+        minimal_HidraWorkspace: Callable[..., HidraWorkspace],
+        tmp_path: Path,
+    ) -> None:
+        # Arrange - project files without a calibration record: the .h5 export refuses them
+        paths = [
+            write_minimal_h5_project(
+                minimal_HidraWorkspace(sub_runs=[1, 2, 3], name=name), filename=f"{name}.h5", with_instrument=True
+            )
+            for name in ("run1", "run2")
+        ]
+        model = CombineRunsModel()
+        model.combine_project_files([str(path) for path in paths])
+        with pytest.raises(RuntimeError, match="no applied calibration"):
+            model.export_project_files(str(tmp_path / "uncalibrated.h5"))
+        out_path = tmp_path / "uncalibrated.nxs"
+
+        # Act
+        model.export_project_files(str(out_path))
+
+        # Assert
         assert out_path.exists()
 
 
@@ -305,7 +382,9 @@ class TestConfiguredExtension:
     ) -> None:
         # Arrange
         ws = minimal_HidraWorkspace(sub_runs=[1, 2, 3], name="run1", with_masks=True)
-        project = write_minimal_h5_project(ws, filename="run1.h5", with_instrument=True, with_masks=True)
+        project = write_minimal_h5_project(
+            ws, filename="run1.h5", with_instrument=True, with_masks=True, with_calibration=True
+        )
         model = CombineRunsModel()
         model.combine_project_files([str(project)])
         path = tmp_path / "combined.nx5"

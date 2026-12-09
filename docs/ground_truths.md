@@ -2042,7 +2042,9 @@ The Detector Calibration window can run the ring-based calibration (user-approve
   `HB2B_Latest.json`, `HB2B_Latest_<Si…>.json` and `<Si…>/HB2B_CAL_<time>.json` in
   `/HFIR/HB2B/shared/CALIBRATION`.
 - `<Si…>` is the run's monochromator setting from `mrot`, as FitCalibration names its archive
-  folder. Si511 shares Si333's wavelength, and its name comes out as `Si333`, as before.
+  folder. Si511 shares Si333's wavelength; its name came out as `Si333` (an enum alias) until the review of
+  #1163 made it its own setting, so Si511 calibrations now go to `Si511/` and `HB2B_Latest_Si511.json`
+  instead of overwriting Si333's (2026-12-08). `HB2B_Latest.json` is unchanged.
 - All files are written with reduction's `write_calibration_to_json`, so TTH_0 is included and the
   −1/−2 error codes are kept.
 - If the shared folder isn't writable, the user's copy is still written and an error says so.
@@ -2543,6 +2545,8 @@ the record (`calibration_record()`) and writing it are guarded — on failure no
 record is `source = "unknown"` with every reason, and the failure is warned about and logged with its
 traceback; a provenance that cannot be read is noted in the record, not raised. Integration tests assert
 no `error` and no `unknown` source, so a regression fails a test.
+**Superseded by #1141 (user decision, 2026-11-24):** a calibration record that cannot be built or written now
+**fails the save**, writing nothing; `"unknown"` is never written. See *The applied calibration has an identity*.
 
 Not covered (reported, not changed): "Combine runs" (`combine_runs_model`) writes a merged project
 file without its source files' calibration records (fixed by #1063, below);
@@ -2566,6 +2570,9 @@ all. It now **checks the sources' records (#1053 part B) before anything is load
 - **Historic files (reduced before #1053, no record) are allowed but flagged**, whether all files are
   historic or only some: a warning dialog ("Calibration not checked") names them, and the merged
   record's `warning` says so. With no recorded source the merged file records `source = "not recorded"`.
+  **Superseded by #1141:** historic files can still be combined to look at, but the combined data carry no
+  applied calibration, so **exporting them as `.h5` is refused**. The NXstress export does not check yet: #1132
+  writes and checks the calibration there.
 
 The merged file's `instrument/calibration` carries the shared record (the sources' calibration file
 and SHA-256 written verbatim, not recomputed), the PyRS version, `warning`, and `sources_json`: every
@@ -3781,3 +3788,198 @@ Pixel-2θ differences are the largest change over the detector grid; "precision"
 
 **Defaults:** the study found nothing to change: 2θ₀ held at 0, 5 strips, up to 10 rounds, the shared mask, the nominal
 start.
+
+## The applied calibration has an identity (2026-11-25, #1141)
+
+**Two calibrations are the same if and only if their content hashes are equal**, and the calibration decides it:
+callers never compare shift components, rotations, 2θ₀, wavelength or errors themselves (user decisions,
+2026-11-24 and 2026-11-25). Part of the PyRS 3.0 release.
+
+- **The record** (`pyrs/core/calibration.py`): `AppliedCalibration` is immutable. It holds:
+  - the 7 calibration values (Shift_x/y/z, Rot_x/y/z, TTH_0) and their 7 errors;
+  - the wavelength and its error;
+  - the **L2** the reduction used;
+  - the run's **monochromator setting** (`MonoSetting`, stored by its name, e.g. `Si333`);
+  - its `source`;
+  - the refinement `status` (None when nothing was refined).
+
+  It checks its values when built:
+  - every number is finite;
+  - each error is ≥ 0, −1 or −2;
+  - the wavelength and L2 are > 0;
+  - a `none` record must have values 0 and every error −1 (its wavelength is not checked: `nominal_calibration` sets it).
+- **Errors:** −1 is the **default** (not refined, or held: the nominal calibration's errors). −2 is an
+  **unknown** error (refined, but undetermined or lost). Supersedes the #1099 "−1 where none are known".
+- **The hash:** sha256 of the 17 numbers as little-endian float64, in a fixed order (the values, the errors, the
+  wavelength, its error, then L2), followed by the monochromator setting's name in ASCII. Equality is bit for bit.
+  - **The errors, L2 and the monochromator setting are part of the identity.** The setting was added in the review
+    of #1163 (user decision, 2026-12-09): Si333 and Si511 share the nominal wavelength 1.452 Å but not their true
+    ones, so their nominal calibrations are the same 17 numbers and must still be different calibrations. A record
+    written before this has no setting and is read as corrupt (no back-compatibility for 3.0 development files).
+  - The source, the status and the file name are not: they say where a calibration came from, not what it is.
+    So the same calibration from JSON, NeXus or the session has one hash.
+- **The source** is `CalibrationSource` (`pyrs/core/calibration_source.py`, a leaf module): `none` / `file` /
+  `workspace`, with **no `unknown`**. A stored string that is not a member is rejected, naming the file. The
+  stored strings are the ones project files already hold.
+- **The nominal calibration** (`nominal_calibration(mono, l2=)`): values 0, errors −1, the monochromator's nominal
+  wavelength with error −1, source `none`. It is what reduction applies without a calibration file, and has its
+  own hash.
+- **The monochromator comes from the `mrot` log** (`run_monosetting`), never from a wavelength. A project file's
+  stored wavelength may be the calibrated one, and the nominal wavelength is not a physical value: no neutron has
+  it.
+- **Reduction records what it applied, every time** (`ReductionApp.reduce_data` →
+  `HidraWorkspace.set_applied_calibration`). The L2 is the one value the reduced sub-runs use: their `L2` log,
+  else the instrument's arm length (`reduction_l2`). New refusals:
+  - L2 differing between the sub-runs reduced;
+  - no `mrot` log;
+  - an `mrot` angle that matches no monochromator;
+  - sub-runs on different monochromators, compared by the `mrot` range each falls in
+    (`MonoSetting.getFromRotation`). Si333 and Si511 share a nominal wavelength but are different
+    monochromators: Si511 was an enum alias of Si333, so the two passed as one until the review of #1163 made each
+    setting its own member (2026-12-08). Their nominal calibrations share the same 17 numbers but hash
+    differently, since the monochromator setting is hashed too (2026-12-09).
+
+  No reduced value changes.
+- **On the workspace:** the record is the one place for "what was applied". `get_detector_shift()` stays the
+  request for the next reduction. `get_applied_calibration()` raises when nothing is known; it never returns
+  None.
+- **Project files** (`instrument/calibration`): a dataset, `applied_calibration_json` (`AppliedCalibration.to_dict`),
+  and an attribute, `calibration_hash`. `read_applied_calibration()` rebuilds the record and **refuses one whose
+  recomputed hash is not the stored one**: that record is corrupt.
+- **Loading** (`load_hidra_project`) restores the record, once the logs and geometry are loaded.
+  - **Files reduced between #1053 and #1141** (user decision: "option A"): `file` and `workspace` records are
+    **rebuilt** from what the file states (`AppliedCalibration.from_reduction_record`).
+    - Values, errors, λ and status come from `calibration_json`; a workspace shift gets errors −2.
+    - The monochromator comes from `mrot`.
+    - **L2 comes only from what the file states** (`stated_l2`): the `L2` log, then the file's geometry, then
+      the record's `run_geometry`, then the calibration's geometry. **Never a default**: freshly reduced files
+      store no geometry, and many runs have no `L2` log.
+  - **Older `none` records are not rebuilt**: they often state no distance at all, so the data must be reduced
+    again.
+  - **No record** (pre-#1053), **`"unknown"`**, or **corrupt**: no record. In every case the file **still loads**
+    for viewing, with a console message.
+- **Appending** (`append_hidra_project`) keeps the record only if the appended file carries the same calibration.
+- **Saves fail without a known calibration**, before any file is opened or copied: reduction's save (both records
+  checked first, `check_reduction_provenance`), CombineRuns' `.h5` export, the peak-fitting save and the
+  texture-fitting save. A failed write clears every attribute and dataset of its record. **NXstress saves do not
+  check yet** (CombineRuns, peak and texture fitting): they are #1132's, where any file without the hash is fully
+  rejected.
+- **A project file is the result of a reduction, never its input** (user decision, 2026-12-08, review of #1163,
+  ekapadi D1): a calibration is never applied to a project file outside the reduction workflow (NeXus →
+  `NeXusConvertingApp` → `ReductionApp.load_hidra_workspace` → `reduce_data` → `save_diffraction_data`).
+  `ReductionApp.load_project_file` and the save back into the file a reduction read were removed: re-reducing a
+  calibrated file without a calibration file saved its calibrated wavelength beside a nominal record. Every real
+  workflow (the GUI's `pyrs_api`, `FitCalibration`, the reduction scripts) already started from NeXus.
+  `save_diffraction_data(file, append_mode=True)` still adds a reduction to an existing file.
+- **A save writes the reduced data first and their record last** (review of #1163). Any failure, an interrupt
+  included, removes the file's record (`HidraProjectFile.clear_reduction_provenance`), also when nothing had been
+  written yet: deliberately conservative, as the save may have changed the data. A failure to remove it is
+  reported, and the save's own error is raised. The reduced-data writer checks every pattern's shape before it
+  writes anything.
+- **Review of #1163 (2026-12-08), further rules:**
+  - **A reduction clears the workspace's record first, and builds the new one before it changes the wavelength or
+    data** (ekapadi D2; user decision, 2026-12-09: clear at the very start). A reduction that fails at any step,
+    a bad calibration file or vanadium run included, leaves no record, so its data cannot be saved or analysed
+    until they are reduced again; the earlier wavelength and data are kept if it fails before changing them.
+    What a save writes beside the data (sub-runs, vanadium run, instrument and calibration file, settings) is
+    stored on the `ReductionApp` only once the reduction succeeds. A failure to close the file after a failed save
+    is reported; the save's own error is raised.
+  - **An optimizer status must be a whole number** (`pyrs.core.calibration_status.exit_code`): 1.7 is refused, never
+    truncated to 1, by `AppliedCalibration`, by `HidraSetup.load_calibration_file` (naming the file) and by
+    `HidraSetup.set_calibration_record` (naming the project file).
+  - **The reduction engine is reused only for the 2θ and L2 it was built for**, within one `reduce_diffraction_data`
+    call. A `ReductionApp` reducing again (another calibration, same arm angle) used to reuse the earlier engine.
+  - **A workspace calibration's wavelength must be statable**: its calibrated wavelength if every sub-run has the
+    same finite one (error −2), the nominal one (error −1) only if it has none; otherwise refused. An older record
+    without a wavelength is rebuilt as nominal only if its `lambda_source` says the workspace had none.
+  - **Records are compared only by hash** (`same_calibration_as`); `==` is identity. −0.0 is stored as 0.0.
+  - **An appended file's calibration is read from that file alone**, and only while the data before it still carry
+    one. Combined data that lose their record keep the reason (`calibration_mismatches`), which the refusal and
+    CombineRuns' warnings name.
+- **Review of #1163 (2026-12-09), the saved wavelength and who may save:**
+  - **A reduction without a calibration file sets the nominal wavelength** (`HidraWorkspace.set_nominal_wavelength`)
+    and forgets any calibrated one. Before this, reducing again without a calibration file kept the earlier file's
+    wavelength: HB2B_3510 saved 1.5306 Å beside a record of 1.54 Å, nominal. A fresh run already holds the nominal
+    wavelength from NeXus conversion, so its results do not change.
+  - **A save refuses a wavelength that differs from its record's**, and writes nothing.
+  - **Only the `ReductionApp` that set a workspace's record may save it.** The record sits on the workspace and the
+    sub-runs, vanadium run and settings on the reducer, so a second reducer on the same workspace would otherwise
+    mix the two in one file.
+  - **`HB2BReductionManager.reduce_diffraction_data` clears the record** when it resets the reduced data;
+    `ReductionApp` sets the new one once its reduction succeeds.
+  - **A load or append that fails part-way leaves no record.** `load_hidra_project` clears the record before it
+    reads anything. `append_hidra_project` sets it aside while it appends, and restores it only once the appended
+    file's calibration matches, so a failed combine is never labelled with the first file's calibration.
+  - **A calibration file's errors are checked when it is loaded** (user decision, 2026-12-09). A NaN or infinite
+    error (e.g. from a singular covariance) is an error the refinement could not determine: it is taken as −2
+    (unknown), with a warning naming the file and the parameters. Any other negative error than −1 or −2 is
+    refused, naming the file and the parameter (`pyrs.core.calibration_errors.check_error`, the record's rule).
+  - **Rebuilding an older file's record catches only what the rebuild raises for a record it refuses**
+    (`RuntimeError`, `ValueError`; ekapadi R5). Any other error is a defect in the code and is raised, never
+    turned into "no calibration".
+  - **A stored record that cannot be read never crashes a load.** `read_reduction_provenance` raises `ValueError`
+    naming the file for a record that is not JSON text, a dataset that is not text included (as
+    `read_applied_calibration` does), so an older file loads without a calibration. A stored workspace calibration
+    missing a shift key is refused by `HidraSetup.set_calibration_record`, naming the file and the keys (ekapadi R4).
+  - **NXstress saves do not check the calibration yet** (#1132): tests in
+    `tests/integration/test_nxstress_viewer_roundtrip.py` pin the gap (ekapadi R1).
+  - **A failed CombineRuns `.h5` export** removes the file's record, closes the file and raises its own error, as
+    the reduction's save does.
+  - **Deferred (DD-37):** FitCalibration stores its fitted wavelength as the uncalibrated one, so a reduction of
+    its workspace without a calibration file records the nominal wavelength, and its save is refused.
+- **Stress/strain analysis refuses data without a known calibration** ("option 2", user decision): the Strain/Stress
+  viewer's loader (the reason shown through `failureMsg`) and `StrainField(filename=...)` itself, so scripts are
+  covered too.
+- **Test data.** The stress/strain tests' project files were reduced before #1053.
+  - **Most tests need only their structure** (#1148 step 1, user decision: "copy the real motor logs"). They use
+    `tests/util/project_file_helpers.write_strain_project`: the historic file's sub-runs, sample positions
+    (`vx`/`vy`/`vz`) and run number, synthetic peaks near 90°, and the nominal calibration record. Motor positions
+    do not depend on calibration, so every count, bin edge, NaN count and d0-grid match the tests assert stays
+    exactly as before. No test may assert a value derived from the synthetic peaks.
+  - **The six gold-CSV tests of `test_write_stress_csv.py` need run 1320's real data.** They are strict `xfail`s,
+    raising the refusal's `RuntimeError`, until #1148 re-reduces run 1320 (its raw data are only on `/HFIR`) and
+    regenerates their gold files.
+  - **HB2B_1327/1328 stay historic:** CombineRuns and the provenance tests use them as files reduced before #1053.
+- **Scope split:** #1132 rebases onto this work. It replaces its `(shift, errors)` tuple with the record and writes
+  and reads the source and hash in NXstress. #1140 (one wavelength per NXstress entry; merges refused by hash) and
+  #1146 (strain/stress merges by hash) build on it.
+
+## `HB2B_1017.h5` predated the time-average fix: wrong arm angles, regenerated (2026-11-25, #1148)
+
+`tests/data/HB2B_1017.h5` was added on 2019-11-12, before **PR #196** (2019-12-05) fixed **#193**: sample logs were
+averaged across scan-index boundaries. For sub-runs 1 and 2 it records the wrong arm angles:
+
+| Sub-run | Raw NeXus `2theta` during the sub-run (set point) | `HB2B_1017.h5` `2theta` (set point) | Conversion today |
+|---|---|---|---|
+| 1 | 69.995° (70) | 83.33° (75) | 70.0° |
+| 2 | 80.000° (80) | 88.75° (88.75) | 80.0° |
+| 3 | 97.502° (97.5) | 97.50° (97.5) | 97.5° |
+
+The old values mix neighbouring positions: 75 lies between the start (100°) and 70°, and 88.75 = (80 + 97.5)/2. The raw
+log holds no such values in those windows. **Today's conversion is right**, and tests built on `HB2B_1017.h5` check
+numbers from buggy conversion. The other stress/strain project files were added in 2020, after #196.
+
+It also records an older detector geometry: a **0.3 mm** pixel, where PyRS now uses 0.3/1024 m = **0.293 mm**
+(`nexus_conversion.PIXEL_SIZE`). That is why sub-run 3, whose counts and arm angle are unchanged, still reduced
+differently.
+
+**Regenerated in place (2026-11-25, in #1141's PR; user approved; part of #1148):** `tests/scripts/make_HB2B_1017.py`
+converts `HB2B_1017.nxs.h5` with today's code and reduces it without a mask or a calibration file. The file records
+the nominal calibration (#1141), the correct arm angles and today's pixel size, and keeps the raw counts. Reduction's
+save writes no geometry (DD-34), so the script records the geometry the reduction used. It also regenerates
+`HB2B_1017_NoMask_Gold.h5`, the patterns the powder-pattern tests compare against. `HB2B_1017_Pixels_Gold.h5` is
+unchanged: its test builds the detector at a fixed 85°.
+
+**Regenerated again (2026-12-09, review of #1163):** the monochromator setting joined the calibration hash, so the
+stored record changed. The script now also stores the `Filename` log relative to the repository
+(`tests/data/HB2B_1017.nxs.h5`), never the absolute path Mantid records, which named the checkout and its user
+(user decision). Nothing else in either file changed.
+
+Checks before replacing:
+- the arm angles match the raw log;
+- sub-run 3's raw counts are identical pixel for pixel, and sub-runs 1 and 2 differ by under 0.2% (boundary events);
+- each pattern's range is centred on its raw arm angle.
+
+The run holds one diffraction peak, in sub-run 1 only (67.94° now, 81.20° before: exactly the arm-angle correction).
+No two sub-runs share a peak, so the overlap cannot be cross-checked. The never-collected `in_develop_test_fit_2peaks`,
+whose peak windows assumed the old angles, was removed. The other stress/strain test files remain #1148's.
