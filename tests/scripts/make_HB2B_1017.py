@@ -37,6 +37,10 @@ GOLD = Path("tests/data/HB2B_1017_NoMask_Gold.h5")
 def write_project() -> None:
     """Convert and reduce run 1017 into the project file, raw counts included."""
     workspace = NeXusConvertingApp(str(RAW), None).convert()
+    # Mantid records the absolute path it loaded; the committed file names the raw run relative to the repository,
+    # so it does not depend on (or reveal) where the checkout is
+    sub_runs = np.asarray(workspace.get_sub_runs())
+    workspace.set_sample_log("Filename", sub_runs, np.array([str(RAW).encode("utf-8")] * len(sub_runs)))
     reducer = ReductionApp()
     reducer.load_hidra_workspace(workspace)
     reducer.reduce_data(sub_runs=None, instrument_file=None, calibration_file=None, mask=None, num_bins=1000)

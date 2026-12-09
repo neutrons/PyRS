@@ -3966,6 +3966,11 @@ save writes no geometry (DD-34), so the script records the geometry the reductio
 `HB2B_1017_NoMask_Gold.h5`, the patterns the powder-pattern tests compare against. `HB2B_1017_Pixels_Gold.h5` is
 unchanged: its test builds the detector at a fixed 85°.
 
+**Regenerated again (2026-12-09, review of #1163):** the monochromator setting joined the calibration hash, so the
+stored record changed. The script now also stores the `Filename` log relative to the repository
+(`tests/data/HB2B_1017.nxs.h5`), never the absolute path Mantid records, which named the checkout and its user
+(user decision). Nothing else in either file changed.
+
 Checks before replacing:
 - the arm angles match the raw log;
 - sub-run 3's raw counts are identical pixel for pixel, and sub-runs 1 and 2 differ by under 0.2% (boundary events);

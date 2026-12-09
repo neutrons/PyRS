@@ -291,3 +291,6 @@ def test_hb2b_1017_project_file_states_its_run():
     mono = MonoSetting.getFromRotation(raw_mrot[0])
     nominal = nominal_calibration(mono, l2=reduction_l2(raw, sub_runs))
     assert workspace.get_applied_calibration().same_calibration_as(nominal)
+    # the committed file names its raw run relative to the repository, never a checkout's absolute path
+    names = {workspace.get_sample_log_value("Filename", s) for s in sub_runs}
+    assert names == {"tests/data/HB2B_1017.nxs.h5"}
