@@ -17,7 +17,7 @@ from pyrs.core.instrument_geometry import DENEXDetectorGeometry, HidraSetup
 from pyrs.peaks import PeakCollection  # type: ignore
 from pyrs.dataobjects import HidraConstants, SampleLogs  # type: ignore
 from pyrs.projectfile import HidraProjectFileMode  # type: ignore
-from typing import Optional, Union
+from typing import Any, Optional, Union
 import warnings
 
 __all__ = ["HidraProjectFile"]
@@ -1252,6 +1252,14 @@ class HidraProjectFile:
             del instrument_group[HidraConstants.REDUCTION]
         _write_reduction_record(instrument_group, {"mask": mask_source})
 
+    def _stored_json(self, text: Any, name: str) -> Any:
+        """A stored record's JSON, or ValueError naming the file and the record: a dataset that is not text raises
+        TypeError in json.loads, which must not crash a load (#1163 review, as for the applied record)."""
+        try:
+            return json.loads(text)
+        except (TypeError, ValueError) as unreadable:
+            raise ValueError(f"{self._project_h5.filename}: {name} is not valid JSON: {unreadable}") from None
+
     def read_reduction_provenance(self):
         """What the reduction recorded about its calibration and vanadium (#1053), as a dict
 
@@ -1265,6 +1273,11 @@ class HidraProjectFile:
             where present (file attributes are prefixed ``calibration_``); ``reduction``: the mask and
             binning the reduction used (``mask``, ``settings``; ``error`` if they could not be recorded),
             where recorded (#1068); empty without either group
+
+        Raises
+        ------
+        ValueError
+            if a stored record is not JSON text (unparsable, or a dataset that is not text), naming the file
         """
         instrument_group = self._project_h5.get(HidraConstants.INSTRUMENT)
         if instrument_group is None:
@@ -1275,19 +1288,19 @@ class HidraProjectFile:
             for attribute, value in group.attrs.items():
                 record[_RECORD_ATTRIBUTES.get(attribute, attribute)] = _plain(value)
             if "run_geometry" in record:
-                record["run_geometry"] = json.loads(record["run_geometry"])
+                record["run_geometry"] = self._stored_json(record["run_geometry"], "run_geometry")
             for name, key in (
                 ("calibration_json", "calibration"),
                 ("provenance_json", "provenance"),
                 ("sources_json", "sources"),
             ):
                 if name in group:
-                    record[key] = json.loads(_plain(group[name][()]))
+                    record[key] = self._stored_json(_plain(group[name][()]), name)
         reduction_group = instrument_group.get(HidraConstants.REDUCTION)
         if reduction_group is not None:
             reduction = {}
             if _REDUCTION_DATASET in reduction_group:
-                reduction = json.loads(_plain(reduction_group[_REDUCTION_DATASET][()]))
+                reduction = self._stored_json(_plain(reduction_group[_REDUCTION_DATASET][()]), _REDUCTION_DATASET)
             if _REDUCTION_ERROR in reduction_group.attrs:
                 reduction["error"] = _plain(reduction_group.attrs[_REDUCTION_ERROR])
             record["reduction"] = reduction

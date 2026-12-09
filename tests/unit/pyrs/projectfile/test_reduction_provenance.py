@@ -556,6 +556,27 @@ def test_unparsable_applied_record_raises(tmp_path, calibrated, data):
         project.close()
 
 
+@pytest.mark.parametrize("data", [[1, 2, 3], "{not json"], ids=["not-text", "unparsable"])
+def test_unparsable_calibration_record_raises(tmp_path, calibrated, data):
+    """A calibration record that is not JSON text raises ValueError naming the file, never TypeError (#1163
+    review, as R5 for the applied record)"""
+    # Arrange
+    path = tmp_path / "reduced.h5"
+    write(path, instrument=calibrated)
+    with h5py.File(path, "a") as h5:
+        group = h5[f"{HidraConstants.INSTRUMENT}/{HidraConstants.CALIBRATION}"]
+        del group["calibration_json"]
+        group.create_dataset("calibration_json", data=data)
+    project = HidraProjectFile(str(path), HidraProjectFileMode.READONLY)
+
+    # Act / Assert
+    try:
+        with pytest.raises(ValueError, match="reduced.h5: calibration_json is not valid JSON"):
+            project.read_reduction_provenance()
+    finally:
+        project.close()
+
+
 def test_hash_attribute_mismatch_raises(tmp_path, calibrated):
     """The record and its calibration_hash attribute must agree: either edited alone is a corrupt record"""
     # Arrange

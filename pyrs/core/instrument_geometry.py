@@ -19,6 +19,9 @@ from pyrs.core.calibration_status import exit_code
 from pyrs.utilities import checkdatatypes
 from pyrs.utilities.convertdatatypes import to_float, to_int
 
+# the calibration JSON's keys of the detector shift, rotations and 2theta_0, in DENEXDetectorShift's order
+_SHIFT_KEYS = ("Shift_x", "Shift_y", "Shift_z", "Rot_x", "Rot_y", "Rot_z", "TTH_0")
+
 # the `lambda_source` of a workspace calibration whose workspace has no calibrated wavelength: reduction then uses
 # the nominal one; read back by pyrs.core.calibration to rebuild older records (#1141)
 NO_WORKSPACE_WAVELENGTH = "workspace has no calibrated wavelength: not recorded"
@@ -308,8 +311,12 @@ class HidraSetup:
         calibration = record.get("calibration")
         if source is CalibrationSource.FILE and not (isinstance(calibration, dict) and "Status" in calibration):
             raise ValueError(f"{where}: calibration record with source 'file' holds no calibration with a Status")
-        if source is CalibrationSource.WORKSPACE and not isinstance(calibration, dict):
-            raise ValueError(f"{where}: calibration record with source 'workspace' holds no detector shift")
+        if source is CalibrationSource.WORKSPACE:
+            if not isinstance(calibration, dict):
+                raise ValueError(f"{where}: calibration record with source 'workspace' holds no detector shift")
+            missing = [key for key in _SHIFT_KEYS if key not in calibration]
+            if missing:
+                raise ValueError(f"{where}: workspace calibration record lacks {', '.join(missing)}")
         self._calibration_source = source
         self._calibration_file = record.get("calibration_file")
         self._calibration_file_sha256 = record.get("calibration_file_sha256")
@@ -338,15 +345,7 @@ class HidraSetup:
             self._calibrated_wave_length, self._wave_length_error = float(wave_length), float(wave_length_error)
             self._calibration_status = calibration_status
         else:  # a workspace shift: values only
-            self._geometry_shift = DENEXDetectorShift(
-                calibration["Shift_x"],
-                calibration["Shift_y"],
-                calibration["Shift_z"],
-                calibration["Rot_x"],
-                calibration["Rot_y"],
-                calibration["Rot_z"],
-                calibration["TTH_0"],
-            )
+            self._geometry_shift = DENEXDetectorShift(*(calibration[key] for key in _SHIFT_KEYS))
             self._geometry_shift_error = self._wave_length_error = self._calibration_status = None
             wave_length = calibration.get("Lambda")
             self._calibrated_wave_length = None if wave_length is None or math.isnan(wave_length) else wave_length

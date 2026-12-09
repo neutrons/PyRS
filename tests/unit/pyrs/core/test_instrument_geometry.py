@@ -145,6 +145,18 @@ def test_load_calibration_file_invalid_negative_error_raises(tmp_path):
         instrument.load_calibration_file(str(calibration_file))
 
 
+def test_set_calibration_record_workspace_missing_key_raises():
+    """A stored workspace calibration without part of its shift is refused, naming the file and the keys (#1163
+    review, ekapadi R4)"""
+    # Arrange
+    instrument = HidraSetup(DENEXDetectorGeometry(1024, 1024, 0.3 / 1024, 0.3 / 1024, 0.985, False))
+    record = {"source": "workspace", "calibration": {"Shift_x": 0.0, "Shift_y": 0.0, "Rot_x": 0.0}}
+
+    # Act / Assert
+    with pytest.raises(ValueError, match="run.h5: workspace calibration record lacks Shift_z, Rot_y, Rot_z, TTH_0"):
+        instrument.set_calibration_record(record, where="run.h5")
+
+
 def test_set_calibration_record_fractional_status_raises():
     """A project file's calibration record whose status is 1.7 is refused, naming the file (#1163 code review)"""
     # Arrange

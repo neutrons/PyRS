@@ -817,6 +817,24 @@ def test_non_text_stored_record_still_loads(tmp_path):
     assert not loaded.has_applied_calibration()
 
 
+def test_older_non_text_calibration_still_loads(tmp_path):
+    """An older file (no stored applied record) whose calibration record is not text: the file loads without a
+    calibration rather than failing to load (#1163 review, as R5 for the applied record)"""
+    # Arrange
+    path, _ = _saved(tmp_path, "reduced.h5", REFERENCE)
+    _as_written_before_1141(path)
+    with h5py.File(path, "a") as h5:
+        group = h5["instrument/calibration"]
+        del group["calibration_json"]
+        group.create_dataset("calibration_json", data=np.arange(3))
+
+    # Act
+    loaded = _loaded(path)
+
+    # Assert
+    assert not loaded.has_applied_calibration()
+
+
 def test_rereduction_without_file_saves_nominal_wavelength(tmp_path):
     """Reduced with a calibration file, then again without one: the file saves the nominal wavelength its record
     states, never the earlier file's calibrated one (#1163 review)"""

@@ -3836,8 +3836,8 @@ callers never compare shift components, rotations, 2θ₀, wavelength or errors 
   - sub-runs on different monochromators, compared by the `mrot` range each falls in
     (`MonoSetting.getFromRotation`). Si333 and Si511 share a nominal wavelength but are different
     monochromators: Si511 was an enum alias of Si333, so the two passed as one until the review of #1163 made each
-    setting its own member (2026-12-08). Their nominal calibrations still hash the same: same values, same
-    nominal wavelength.
+    setting its own member (2026-12-08). Their nominal calibrations share the same 17 numbers but hash
+    differently, since the monochromator setting is hashed too (2026-12-09).
 
   No reduced value changes.
 - **On the workspace:** the record is the one place for "what was applied". `get_detector_shift()` stays the
@@ -3917,6 +3917,10 @@ callers never compare shift components, rotations, 2θ₀, wavelength or errors 
   - **Rebuilding an older file's record catches only what the rebuild raises for a record it refuses**
     (`RuntimeError`, `ValueError`; ekapadi R5). Any other error is a defect in the code and is raised, never
     turned into "no calibration".
+  - **A stored record that cannot be read never crashes a load.** `read_reduction_provenance` raises `ValueError`
+    naming the file for a record that is not JSON text, a dataset that is not text included (as
+    `read_applied_calibration` does), so an older file loads without a calibration. A stored workspace calibration
+    missing a shift key is refused by `HidraSetup.set_calibration_record`, naming the file and the keys (ekapadi R4).
   - **NXstress saves do not check the calibration yet** (#1132): tests in
     `tests/integration/test_nxstress_viewer_roundtrip.py` pin the gap (ekapadi R1).
   - **A failed CombineRuns `.h5` export** removes the file's record, closes the file and raises its own error, as
