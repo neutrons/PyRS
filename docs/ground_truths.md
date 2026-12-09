@@ -3799,6 +3799,7 @@ callers never compare shift components, rotations, 2θ₀, wavelength or errors 
   - the 7 calibration values (Shift_x/y/z, Rot_x/y/z, TTH_0) and their 7 errors;
   - the wavelength and its error;
   - the **L2** the reduction used;
+  - the run's **monochromator setting** (`MonoSetting`, stored by its name, e.g. `Si333`);
   - its `source`;
   - the refinement `status` (None when nothing was refined).
 
@@ -3809,9 +3810,12 @@ callers never compare shift components, rotations, 2θ₀, wavelength or errors 
   - a `none` record must have values 0 and every error −1 (its wavelength is not checked: `nominal_calibration` sets it).
 - **Errors:** −1 is the **default** (not refined, or held: the nominal calibration's errors). −2 is an
   **unknown** error (refined, but undetermined or lost). Supersedes the #1099 "−1 where none are known".
-- **The hash:** sha256 of the 17 numbers as little-endian float64, in a fixed order: the values, the errors, the
-  wavelength, its error, then L2. Equality is bit for bit.
-  - **The errors and L2 are part of the identity.**
+- **The hash:** sha256 of the 17 numbers as little-endian float64, in a fixed order (the values, the errors, the
+  wavelength, its error, then L2), followed by the monochromator setting's name in ASCII. Equality is bit for bit.
+  - **The errors, L2 and the monochromator setting are part of the identity.** The setting was added in the review
+    of #1163 (user decision, 2026-12-09): Si333 and Si511 share the nominal wavelength 1.452 Å but not their true
+    ones, so their nominal calibrations are the same 17 numbers and must still be different calibrations. A record
+    written before this has no setting and is read as corrupt (no back-compatibility for 3.0 development files).
   - The source, the status and the file name are not: they say where a calibration came from, not what it is.
     So the same calibration from JSON, NeXus or the session has one hash.
 - **The source** is `CalibrationSource` (`pyrs/core/calibration_source.py`, a leaf module): `none` / `file` /

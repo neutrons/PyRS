@@ -2,7 +2,8 @@
 The calibration a reduction applied, as one immutable record with an identity (#1141).
 
 A calibration is the detector shift, rotations and 2theta_0 (`DENEXDetectorShift`), their errors, the
-wavelength and its error, and the sample-to-detector distance L2 reduction used. Two calibrations are the same
+wavelength and its error, the sample-to-detector distance L2 reduction used, and the monochromator setting (Si333
+and Si511 share a nominal wavelength, but not their true ones). Two calibrations are the same
 **if and only if** their content hashes are equal, and the record is the one place that decides it: callers
 never compare individual values (#1141, user decision, 2026-11-24).
 
@@ -82,6 +83,7 @@ class AppliedCalibration:
         wavelength: The wavelength reduction used (angstrom).
         wavelength_error: Its error: >= 0, -1 or -2.
         l2: The sample-to-detector distance reduction used (m).
+        mono: The run's monochromator setting.
         source: Where the calibration came from.
         status: The refinement's optimizer exit code; None when nothing was refined.
     """
@@ -91,10 +93,13 @@ class AppliedCalibration:
     wavelength: float
     wavelength_error: float
     l2: float
+    mono: MonoSetting
     source: CalibrationSource
     status: Optional[int]
 
     def __post_init__(self) -> None:
+        if not isinstance(self.mono, MonoSetting):
+            raise TypeError(f"mono must be a MonoSetting, got {type(self.mono).__name__}")
         if not isinstance(self.source, CalibrationSource):
             raise TypeError(f"source must be a CalibrationSource, got {type(self.source).__name__}")
         for name, sequence in (("values", self.values), ("errors", self.errors)):
@@ -132,6 +137,7 @@ class AppliedCalibration:
         wavelength: float,
         wavelength_error: float,
         l2: float,
+        mono: MonoSetting,
         source: CalibrationSource,
         status: Optional[int],
     ) -> "AppliedCalibration":
@@ -143,6 +149,7 @@ class AppliedCalibration:
             wavelength: Wavelength (angstrom).
             wavelength_error: Its error.
             l2: Sample-to-detector distance reduction used (m).
+            mono: The run's monochromator setting.
             source: Where the calibration came from.
             status: The refinement's optimizer exit code, or None when nothing was refined.
 
@@ -162,6 +169,7 @@ class AppliedCalibration:
             wavelength=float(wavelength),
             wavelength_error=float(wavelength_error),
             l2=float(l2),
+            mono=mono,
             source=source,
             status=None if status is None else exit_code(status),
         )
@@ -173,8 +181,8 @@ class AppliedCalibration:
         Args:
             instrument: The instrument, with the calibration file or workspace shift it applies, if any.
             l2: The sample-to-detector distance reduction used (m).
-            mono: The run's monochromator setting: the nominal calibration's wavelength, and the wavelength of a
-                workspace shift whose workspace has no calibrated one.
+            mono: The run's monochromator setting: part of every calibration's identity, the nominal calibration's
+                wavelength, and the wavelength of a workspace shift whose workspace has no calibrated one.
 
         Returns:
             For source NONE, the nominal calibration. For FILE, the file's values, errors, wavelength and status.
@@ -197,6 +205,7 @@ class AppliedCalibration:
                 wavelength=instrument.get_wavelength(None),
                 wavelength_error=instrument.wavelength_error,
                 l2=l2,
+                mono=mono,
                 source=source,
                 status=instrument.calibration_status,
             )
@@ -207,6 +216,7 @@ class AppliedCalibration:
             wavelength=wavelength,
             wavelength_error=wavelength_error,
             l2=l2,
+            mono=mono,
             source=source,
             status=None,
         )
@@ -223,20 +233,24 @@ class AppliedCalibration:
 
     @property
     def content_hash(self) -> str:
-        """The calibration's identity: sha256 of its 17 numbers as little-endian float64, in a fixed order.
+        """The calibration's identity: sha256 of its 17 numbers as little-endian float64, in a fixed order, followed
+        by the monochromator setting's name in ASCII (e.g. ``Si333``).
 
-        The order is the 7 values, their 7 errors, the wavelength, its error and L2. The source, the status and
-        the file it came from are not hashed: they say where a calibration came from, not what it is.
+        The order is the 7 values, their 7 errors, the wavelength, its error and L2. The monochromator setting is
+        hashed because two settings can share a nominal wavelength (Si333 and Si511) but not their true ones. The
+        source, the status and the file it came from are not hashed: they say where a calibration came from, not
+        what it is.
         """
         numbers = self.values + self.errors + (self.wavelength, self.wavelength_error, self.l2)
-        return hashlib.sha256(struct.pack(f"<{len(numbers)}d", *numbers)).hexdigest()
+        packed = struct.pack(f"<{len(numbers)}d", *numbers) + self.mono.name.encode("ascii")
+        return hashlib.sha256(packed).hexdigest()
 
     def to_dict(self) -> Dict[str, Any]:
         """The record as plain JSON-ready values, with its content hash, for a file to store.
 
         Returns:
-            ``values``, ``errors``, ``wavelength``, ``wavelength_error``, ``l2``, ``source`` (its stored string),
-            ``status`` and ``content_hash``.
+            ``values``, ``errors``, ``wavelength``, ``wavelength_error``, ``l2``, ``mono`` (the setting's name),
+            ``source`` (its stored string), ``status`` and ``content_hash``.
         """
         return {
             "values": list(self.values),
@@ -244,6 +258,7 @@ class AppliedCalibration:
             "wavelength": self.wavelength,
             "wavelength_error": self.wavelength_error,
             "l2": self.l2,
+            "mono": self.mono.name,
             "source": self.source.value,
             "status": self.status,
             "content_hash": self.content_hash,
@@ -261,8 +276,8 @@ class AppliedCalibration:
             The record.
 
         Raises:
-            ValueError: If a field is missing or invalid, the source is not a member, or the hash the file stored
-                is not the record's: the record is corrupt.
+            ValueError: If a field is missing or invalid, the source or monochromator setting is not a member, or the
+                hash the file stored is not the record's: the record is corrupt.
         """
         try:
             calibration = cls(
@@ -271,6 +286,7 @@ class AppliedCalibration:
                 wavelength=float(stored["wavelength"]),
                 wavelength_error=float(stored["wavelength_error"]),
                 l2=float(stored["l2"]),
+                mono=_stored_mono(stored["mono"], where=where),
                 source=CalibrationSource.from_stored(stored["source"], where=where),
                 status=None if stored["status"] is None else exit_code(stored["status"]),
             )
@@ -337,6 +353,7 @@ class AppliedCalibration:
                 wavelength=wavelength,
                 wavelength_error=wavelength_error,
                 l2=l2,
+                mono=mono,
                 source=source,
                 status=status,
             )
@@ -364,6 +381,7 @@ class AppliedCalibration:
             wavelength=wavelength,
             wavelength_error=wavelength_error,
             l2=float(l2),
+            mono=mono,
             source=source,
             status=None,
         )
@@ -388,6 +406,13 @@ def _workspace_wavelength(calibrated: Optional[float], mono: MonoSetting) -> Tup
     return float(calibrated), UNKNOWN_ERROR
 
 
+def _stored_mono(name: Any, *, where: str) -> MonoSetting:
+    """The monochromator setting a file stored by name; a name that is not a member is refused, naming the file."""
+    if not isinstance(name, str) or name not in MonoSetting.__members__:
+        raise ValueError(f"{where}: unknown monochromator setting {name!r}")
+    return MonoSetting[name]
+
+
 def nominal_calibration(mono: MonoSetting, *, l2: float) -> AppliedCalibration:
     """The calibration reduction applies when no calibration file is given.
 
@@ -409,6 +434,7 @@ def nominal_calibration(mono: MonoSetting, *, l2: float) -> AppliedCalibration:
         wavelength=float(mono),
         wavelength_error=DEFAULT_ERROR,
         l2=float(l2),
+        mono=mono,
         source=CalibrationSource.NONE,
         status=None,
     )

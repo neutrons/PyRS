@@ -36,6 +36,7 @@ def _refined(**changes) -> AppliedCalibration:
         wavelength=1.531347247129065,
         wavelength_error=8.25e-05,
         l2=0.985,
+        mono=MonoSetting.Si422,
         source=CalibrationSource.FILE,
         status=1,
     )
@@ -81,21 +82,48 @@ def test_equality_is_identity():
 
 
 def test_hash_format_is_fixed():
-    """The hash is a file contract (project files, NXstress): its order, byte order and packing never change"""
+    """The hash is a file contract (project files, NXstress): 17 little-endian float64 in a fixed order, then the
+    monochromator setting's name in ASCII; it never changes"""
     # Arrange
     calibration = _refined()
     numbers = calibration.values + calibration.errors
     numbers += (calibration.wavelength, calibration.wavelength_error, calibration.l2)
 
     # Act
-    expected = hashlib.sha256(struct.pack("<17d", *numbers)).hexdigest()
+    expected = hashlib.sha256(struct.pack("<17d", *numbers) + b"Si422").hexdigest()
 
     # Assert
     assert calibration.content_hash == expected
     assert (
         nominal_calibration(MonoSetting.Si331, l2=0.985).content_hash
-        == "e9d0bbb2bfdb9b21ced0231cf01ba209ad59b010d453f9e1b7c8d5f58ad1ef6f"
+        == "3440d5d0dc35b5484876628e34319489c894c69c4e90f091d93ff98fb174e766"
     )
+
+
+def test_monochromator_is_part_of_the_hash():
+    """Si333 and Si511 share the nominal wavelength 1.452 A, but not their true ones: their nominal calibrations are
+    the same 17 numbers and still different calibrations (#1163 review)"""
+    # Arrange
+    si333 = nominal_calibration(MonoSetting.Si333, l2=0.985)
+
+    # Act
+    si511 = nominal_calibration(MonoSetting.Si511, l2=0.985)
+
+    # Assert
+    assert (si511.values, si511.errors, si511.wavelength, si511.l2) == (
+        si333.values,
+        si333.errors,
+        si333.wavelength,
+        si333.l2,
+    )
+    assert si511.content_hash != si333.content_hash
+    assert not si511.same_calibration_as(si333)
+
+
+def test_mono_must_be_a_setting_raises():
+    # Act / Assert
+    with pytest.raises(TypeError, match="mono must be a MonoSetting, got str"):
+        _refined(mono="Si422")
 
 
 @pytest.mark.parametrize("index", range(17))
@@ -264,6 +292,9 @@ def test_stored_record_round_trips():
         (lambda d: d.update(status=json.loads("1e309")), "invalid"),  # JSON's 1e309 reads back as infinity
         (lambda d: d.update(l2=10**400), "invalid"),  # a JSON integer too large for a float
         (lambda d: d.update(status=1.7), "whole number"),
+        (lambda d: d.pop("mono"), "incomplete"),
+        (lambda d: d.update(mono="Si999"), "unknown monochromator setting 'Si999'"),
+        (lambda d: d.update(mono="Si511"), "does not match its stored hash"),
     ],
     ids=[
         "tampered",
@@ -273,6 +304,9 @@ def test_stored_record_round_trips():
         "infinite-status",
         "huge-number",
         "fractional-status",
+        "no-mono",
+        "unknown-mono",
+        "other-mono",
     ],
 )
 def test_corrupt_stored_record_raises(change, match):
@@ -528,5 +562,12 @@ def test_fractional_status_raises():
     # Act / Assert
     with pytest.raises(ValueError, match="calibration status must be a whole number, got 1.7"):
         AppliedCalibration.from_shift(
-            SHIFT, ERROR, wavelength=1.5, wavelength_error=1e-5, l2=0.985, source=CalibrationSource.FILE, status=1.7
+            SHIFT,
+            ERROR,
+            wavelength=1.5,
+            wavelength_error=1e-5,
+            l2=0.985,
+            mono=MonoSetting.Si422,
+            source=CalibrationSource.FILE,
+            status=1.7,
         )
