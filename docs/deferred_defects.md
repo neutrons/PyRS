@@ -213,3 +213,8 @@ without renumbering.
   `TextureFittingModel.from_json(filename)` with one argument; it needs `(filename, fit_range_table)`, so the
   menu action raises `TypeError` out of a Qt slot (`texture_fitting_viewer.py:1186`, `texture_fitting_crtl.py:225`).
   Found while moving `from_json` onto the checked peak-range reader (#1147).
+- **DD-37**, 2026-12-09: `FitCalibration.set_inst_shifts_wl` (`pyrs/calibration/mantid_peakfit_calibration.py`)
+  stores the fitted wavelength as the workspace's uncalibrated one (`set_wavelength(params[7], False)`). A
+  `ReductionApp` reduction of that workspace without a calibration file then records the nominal wavelength
+  beside the fitted one, and its save is refused ("the workspace's wavelength ... differs"). No PyRS workflow
+  saves such a workspace; found in the review of #1163.

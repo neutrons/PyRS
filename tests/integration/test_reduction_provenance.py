@@ -866,3 +866,49 @@ def test_manager_rereduction_clears_the_record():
 
     # Assert
     assert not workspace.has_applied_calibration()
+
+
+@pytest.mark.parametrize("step", ["_append_sample_logs", "_appended_calibration"])
+def test_failed_append_leaves_no_record(tmp_path, monkeypatch, step):
+    """A combine that fails after appending data, logs included, or while reading the appended file's
+    calibration, leaves the combined data with no record, never the first file's (#1163 review)"""
+    # Arrange - two files with the same calibration, so a successful append would keep it
+    paths = [_saved(tmp_path, name, REFERENCE)[0] for name in ("first.h5", "appended.h5")]
+    combined = _loaded(paths[0])
+    assert combined.has_applied_calibration()
+
+    def fail(*args, **kwargs):
+        raise KeyError(f"{step} failed")
+
+    monkeypatch.setattr(HidraWorkspace, step, fail)
+    project = HidraProjectFile(str(paths[1]), HidraProjectFileMode.READONLY)
+
+    # Act
+    with pytest.raises(KeyError, match=f"{step} failed"):
+        combined.append_hidra_project(project)
+    project.close()
+
+    # Assert
+    assert not combined.has_applied_calibration()
+
+
+def test_failed_reload_leaves_no_record(tmp_path, monkeypatch):
+    """A workspace loading a second file that fails part-way keeps no record of the first (#1163 review)"""
+    # Arrange
+    first, second = (_saved(tmp_path, name, REFERENCE)[0] for name in ("first.h5", "second.h5"))
+    workspace = _loaded(first)
+    assert workspace.has_applied_calibration()
+
+    def fail(*args, **kwargs):
+        raise KeyError("sample logs failed")
+
+    monkeypatch.setattr(HidraWorkspace, "_load_sample_logs", fail)
+    project = HidraProjectFile(str(second), HidraProjectFileMode.READONLY)
+
+    # Act
+    with pytest.raises(KeyError, match="sample logs failed"):
+        workspace.load_hidra_project(project, load_raw_counts=False, load_reduced_diffraction=True)
+    project.close()
+
+    # Assert
+    assert not workspace.has_applied_calibration()

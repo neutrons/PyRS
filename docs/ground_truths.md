@@ -3902,6 +3902,11 @@ callers never compare shift components, rotations, 2θ₀, wavelength or errors 
     mix the two in one file.
   - **`HB2BReductionManager.reduce_diffraction_data` clears the record** when it resets the reduced data;
     `ReductionApp` sets the new one once its reduction succeeds.
+  - **A load or append that fails part-way leaves no record.** `load_hidra_project` clears the record before it
+    reads anything. `append_hidra_project` sets it aside while it appends, and restores it only once the appended
+    file's calibration matches, so a failed combine is never labelled with the first file's calibration.
+  - **Deferred (DD-37):** FitCalibration stores its fitted wavelength as the uncalibrated one, so a reduction of
+    its workspace without a calibration file records the nominal wavelength, and its save is refused.
 - **Stress/strain analysis refuses data without a known calibration** ("option 2", user decision): the Strain/Stress
   viewer's loader (the reason shown through `failureMsg`) and `StrainField(filename=...)` itself, so scripts are
   covered too.

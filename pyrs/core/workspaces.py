@@ -557,6 +557,8 @@ class HidraWorkspace:
         """
         # Check input
         checkdatatypes.check_type("HIDRA project file", hidra_file, HidraProjectFile)
+        # a load that fails part-way must leave no record, never the previous file's (#1163 review)
+        self.clear_applied_calibration()
         self._project_file_name = hidra_file.name
 
         # create the spectrum map - must exist before loading the counts array.
@@ -623,6 +625,10 @@ class HidraWorkspace:
         # Check input
         checkdatatypes.check_type("HIDRA project file", hidra_file, HidraProjectFile)
         self._project_file_name = hidra_file.name
+        # set aside while the file is appended, and restored only once its calibration matches: a combine that
+        # fails part-way leaves data with no record, never the first file's (#1163 review)
+        before = self._applied_calibration
+        self._applied_calibration = None
 
         # create the spectrum map - must exist before loading the counts array
         append_list = np.arange(len(hidra_file.read_sub_runs())) + 1 + self._sample_logs.subruns.size
@@ -636,14 +642,15 @@ class HidraWorkspace:
 
         # the combined data carry one calibration only if every file carries the same (#1141); #1140 refuses.
         # Read only while the data before it still carry one: it is a second load of the file.
-        if self._applied_calibration is not None:
+        if before is not None:
             appended = self._appended_calibration(hidra_file)
-            if appended is None or not appended.same_calibration_as(self._applied_calibration):
+            if appended is None or not appended.same_calibration_as(before):
                 carries = "no known calibration, unlike" if appended is None else "another calibration than"
                 reason = f"{hidra_file.name} carries {carries} the data before it"
                 self._log.warning(f"{reason}; the combined data record no applied calibration")
                 self._calibration_mismatches.append(reason)
-                self._applied_calibration = None
+            else:
+                self._applied_calibration = before
 
         # # load masks
         # self._load_masks(hidra_file)
