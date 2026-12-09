@@ -108,6 +108,29 @@ def test_load_calibration_file_fractional_status_raises(tmp_path):
         instrument.load_calibration_file(str(calibration_file))
 
 
+@pytest.mark.parametrize(
+    "key, value, named",
+    [
+        ("error_Rot_x", float("nan"), "Rot_x"),
+        ("error_Shift_y", float("inf"), "Shift_y"),
+        ("error_TTH_0", -0.5, "TTH_0"),
+        ("error_Lambda", float("nan"), "Lambda"),
+    ],
+    ids=["nan", "inf", "negative", "wavelength"],
+)
+def test_load_calibration_file_unusable_error_raises(tmp_path, key, value, named):
+    """A calibration file with a NaN, infinite or invalid negative error is refused, naming the file and the
+    parameter, never read as unknown (#1163 review)"""
+    # Arrange
+    calibration_file = tmp_path / "HB2B_CAL_singular.json"
+    calibration_file.write_text(json.dumps(dict(_calibration_with_status(1), **{key: value})))
+    instrument = HidraSetup(DENEXDetectorGeometry(1024, 1024, 0.3 / 1024, 0.3 / 1024, 0.985, False))
+
+    # Act / Assert
+    with pytest.raises(ValueError, match=f"HB2B_CAL_singular.json: {named} error must be >= 0"):
+        instrument.load_calibration_file(str(calibration_file))
+
+
 def test_set_calibration_record_fractional_status_raises():
     """A project file's calibration record whose status is 1.7 is refused, naming the file (#1163 code review)"""
     # Arrange

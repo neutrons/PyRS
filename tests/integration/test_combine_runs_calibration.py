@@ -172,3 +172,42 @@ def test_mask_difference_needs_approval(tmp_path):
     record = _exported(model, tmp_path)
     assert "reduction" not in record and "different masks, approved by the user" in record["warning"]
     assert [source["record"]["reduction"] for source in record["sources"]] == [REDUCTION, masked]
+
+
+@pytest.mark.parametrize("after_record", [False, True], ids=["before-record", "after-record"])
+def test_failed_export_closes_and_leaves_no_record(tmp_path, monkeypatch, after_record):
+    """An export that fails while writing the record, or after it, closes the file and leaves it with no
+    calibration record (#1163 review)"""
+    # Arrange
+    paths = _copies(tmp_path, [dict(RECORD), dict(RECORD)])
+    model = CombineRunsModel()
+    model.combine_project_files(paths)
+    write = HidraProjectFile.write_reduction_provenance
+
+    def fail(self, *args, **kwargs):
+        if after_record:
+            write(self, *args, **kwargs)
+        raise RuntimeError("export failed")
+
+    monkeypatch.setattr(HidraProjectFile, "write_reduction_provenance", fail)
+    close, closed = HidraProjectFile.close, []
+
+    def spy(self):
+        closed.append(self.name)
+        close(self)
+
+    monkeypatch.setattr(HidraProjectFile, "close", spy)
+    monkeypatch.setattr(HidraProjectFile, "__del__", lambda self: None)  # only the export's own close counts
+    out = tmp_path / "combined.h5"
+
+    # Act
+    with pytest.raises(RuntimeError, match="export failed"):
+        model.export_project_files(str(out))
+
+    # Assert - the export closed it (not only garbage collection), and it carries no record
+    assert closed == [str(out)]
+    project = HidraProjectFile(str(out), HidraProjectFileMode.READWRITE)
+    record = project.read_reduction_provenance()
+    stored = project.has_applied_calibration()
+    project.close()
+    assert "source" not in record and not stored

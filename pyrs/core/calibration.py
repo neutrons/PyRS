@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Dict, Iterable, Mapping, Optional, Tuple
 
 from pyrs.core.calibration_source import CalibrationSource
+from pyrs.core.calibration_errors import DEFAULT_ERROR, UNKNOWN_ERROR, check_error
 from pyrs.core.calibration_status import exit_code
 from pyrs.core.detector_model import from_shift, to_shift
 from pyrs.core.instrument_geometry import NO_WORKSPACE_WAVELENGTH, DENEXDetectorShift, HidraSetup
@@ -53,9 +54,6 @@ __all__ = [
     "UNKNOWN_ERROR",
 ]
 
-DEFAULT_ERROR = -1.0  # not refined (or held): the nominal calibration's errors
-UNKNOWN_ERROR = -2.0  # refined, but the error could not be determined or was lost
-
 
 _PARAMETER_KEYS = (
     "Shift_x",
@@ -67,11 +65,6 @@ _PARAMETER_KEYS = (
     "TTH_0",
 )  # key names in calibration JSON
 _N_PARAMETERS = len(_PARAMETER_KEYS)
-
-
-def _check_error(name: str, error: float) -> None:
-    if not math.isfinite(error) or (error < 0 and error not in (DEFAULT_ERROR, UNKNOWN_ERROR)):
-        raise ValueError(f"{name} error must be >= 0, -1 (not refined) or -2 (unknown), got {error}")
 
 
 # eq=False: whether two records are the same calibration is decided by their hashes alone
@@ -113,10 +106,10 @@ class AppliedCalibration:
             if not math.isfinite(value):
                 raise ValueError(f"calibration values must be finite, got {self.values}")
         for error in self.errors:
-            _check_error("calibration", error)
+            check_error("calibration", error)
         if not (math.isfinite(self.wavelength) and self.wavelength > 0):
             raise ValueError(f"wavelength must be finite and > 0, got {self.wavelength}")
-        _check_error("wavelength", self.wavelength_error)
+        check_error("wavelength", self.wavelength_error)
         if not (math.isfinite(self.l2) and self.l2 > 0):
             raise ValueError(f"L2 must be finite and > 0, got {self.l2}")
         if self.status is not None and not isinstance(self.status, int):

@@ -12,6 +12,7 @@ import os
 from typing import Any, Dict
 
 from pyrs.core.calibration_source import CalibrationSource
+from pyrs.core.calibration_errors import check_error
 from pyrs.core.calibration_status import exit_code
 from pyrs.utilities import checkdatatypes
 from pyrs.utilities.convertdatatypes import to_float, to_int
@@ -181,7 +182,8 @@ class HidraSetup:
             if the file cannot be read as a calibration (as read_calibration_file)
         ValueError
             if it is neither a .json nor a .nxs file, a NeXus file would be applied differently, or a JSON file
-            gives no wavelength (``Lambda``, #1098: reduction must not apply 0)
+            gives no wavelength (``Lambda``, #1098: reduction must not apply 0), or its status is not a whole number
+            or an error is not finite or a negative other than -1 or -2 (each naming the file)
         OSError
             if a .nxs file is not HDF5 (as a malformed .json raises its JSON error)
         """
@@ -194,6 +196,13 @@ class HidraSetup:
             calibration_status = exit_code(status)
         except ValueError as fractional:
             raise ValueError(f"{calibration_file}: {fractional}") from None
+        # checked here, so the refusal names the file; the applied record would refuse them anyway (#1163 review)
+        try:
+            for name, error in shift_error.convert_to_dict().items():
+                check_error(name, float(error))
+            check_error("Lambda", float(wave_length_error))
+        except ValueError as unusable:
+            raise ValueError(f"{calibration_file}: {unusable}") from None
         self._geometry_shift, self._geometry_shift_error = shift, shift_error
         self._calibrated_wave_length, self._wave_length_error = float(wave_length), float(wave_length_error)
         self._calibration_status = calibration_status

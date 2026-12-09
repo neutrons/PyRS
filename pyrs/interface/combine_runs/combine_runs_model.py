@@ -2,6 +2,7 @@ from pathlib import Path
 from typing import Any, Dict, List, cast
 
 from qtpy.QtCore import Signal, QObject  # type:ignore
+from mantid.kernel import Logger
 from pyrs.core.workspaces import HidraWorkspace
 from pyrs.calibration.provenance import file_record
 from pyrs.projectfile import HidraProjectFile  # type: ignore
@@ -73,10 +74,31 @@ class CombineRunsModel(QObject):
         # the combined data must carry one known calibration, checked before the file is created (#1141)
         applied = self._hidra_ws.get_applied_calibration()
         export_project = HidraProjectFile(fileout, "w")
-        self._hidra_ws.save_experimental_data(
-            export_project, sub_runs=self._hidra_ws._sample_logs.subruns, ignore_raw_counts=True
-        )
-        self._hidra_ws.save_reduced_diffraction_data(export_project)
-        # which calibration the combined data carry (#1141), and from which files (#1063)
-        export_project.write_reduction_provenance(applied_calibration=self._record, applied=applied)
-        export_project.save()
+        export_failed = False
+        try:
+            self._hidra_ws.save_experimental_data(
+                export_project, sub_runs=self._hidra_ws._sample_logs.subruns, ignore_raw_counts=True
+            )
+            self._hidra_ws.save_reduced_diffraction_data(export_project)
+            # which calibration the combined data carry (#1141), and from which files (#1063)
+            export_project.write_reduction_provenance(applied_calibration=self._record, applied=applied)
+        except BaseException as export_err:  # also an interrupt part-way through the writes
+            export_failed = True
+            # a partly written file must carry no calibration record (#1163 review)
+            try:
+                export_project.clear_reduction_provenance()
+            except Exception as clear_err:  # the export's own error is the one to raise
+                Logger("CombineRuns").error(
+                    f"{fileout}: the export failed ({export_err!r}) and its calibration record could not be removed "
+                    f"({clear_err!r}); do not use this file"
+                )
+            raise
+        finally:
+            # also when a write fails, so a retry can open the file; a failure to close must not hide the export's
+            # own error
+            try:
+                export_project.close()
+            except Exception as close_err:
+                if not export_failed:
+                    raise
+                Logger("CombineRuns").error(f"{fileout}: the failed export's file could not be closed ({close_err!r})")

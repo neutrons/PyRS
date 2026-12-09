@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from pyrs.calibration.provenance import file_record
-from pyrs.core.calibration import CalibrationSource, nominal_calibration
+from pyrs.core.calibration import AppliedCalibration, CalibrationSource, nominal_calibration
 from pyrs.core.instrument_geometry import DENEXDetectorGeometry, DENEXDetectorShift, HidraSetup
 from pyrs.core.monosetting import MonoSetting
 from pyrs.core.nexus_conversion import NeXusConvertingApp
@@ -451,6 +451,26 @@ def test_older_file_record_is_rebuilt(tmp_path):
     assert loaded.get_applied_calibration().same_calibration_as(reduced.get_applied_calibration())
 
 
+@pytest.mark.parametrize("raised", [KeyError, IndexError, TypeError])
+def test_older_record_failing_rebuild_still_loads(tmp_path, monkeypatch, raised):
+    """An older record whose rebuild fails on a damaged file's logs or geometry: the file still loads, without a
+    calibration, rather than not at all (#1163 review)"""
+    # Arrange
+    path, _ = _saved(tmp_path, "reduced.h5", REFERENCE)
+    _as_written_before_1141(path)
+
+    def fail(*args, **kwargs):
+        raise raised("damaged sample log")
+
+    monkeypatch.setattr(AppliedCalibration, "from_reduction_record", fail)
+
+    # Act
+    loaded = _loaded(path)
+
+    # Assert
+    assert not loaded.has_applied_calibration()
+
+
 def test_older_none_record_is_not_rebuilt(tmp_path):
     """Reduced without a calibration file before #1141: no record, so it is refused where one is needed"""
     # Arrange
@@ -482,7 +502,7 @@ def test_unstatable_calibration_stops_before_reducing(tmp_path, monkeypatch):
     )
 
     # Act / Assert
-    with pytest.raises(ValueError, match="calibration error must be"):
+    with pytest.raises(ValueError, match="HB2B_CAL_bad.json: Shift_x error must be"):
         reducer.reduce_data(
             sub_runs=[1, 2], instrument_file=None, calibration_file=str(calibration), mask=None, num_bins=256
         )
@@ -577,7 +597,7 @@ def test_unstatable_calibration_keeps_the_wavelength(tmp_path):
     write_calibration_to_json(shift, error, float(wavelength) + 0.1, wavelength_error, status, str(calibration))
 
     # Act
-    with pytest.raises(ValueError, match="calibration error must be"):
+    with pytest.raises(ValueError, match="HB2B_CAL_bad.json: Shift_x error must be"):
         reducer.reduce_data(
             sub_runs=[1, 2], instrument_file=None, calibration_file=str(calibration), mask=None, num_bins=256
         )
