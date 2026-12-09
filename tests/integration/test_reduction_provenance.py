@@ -485,7 +485,7 @@ def test_older_none_record_is_not_rebuilt(tmp_path):
 def test_unstatable_calibration_stops_before_reducing(tmp_path, monkeypatch):
     """A calibration whose record cannot be built stops the reduction before it reduces anything or records a
     calibration (#1141 review). With an earlier reduction in the workspace, see
-    test_unstatable_calibration_keeps_the_wavelength."""
+    test_refused_calibration_clears_only_the_record."""
     # Arrange - an error that is neither >= 0 nor a -1/-2 code
     shift, error, wavelength, wavelength_error, status = read_calibration_json_file(REFERENCE)
     error.center_shift_x = -0.5
@@ -583,12 +583,12 @@ def test_differing_l2_stops_before_reducing(monkeypatch):
     assert not reduced and not workspace.has_applied_calibration()
 
 
-def test_unstatable_calibration_keeps_the_wavelength(tmp_path):
-    """A calibration that cannot be applied leaves the workspace as it was: the earlier reduction's data, record and
-    wavelength still agree (#1141 review, #1163 review D8)"""
+def test_refused_calibration_clears_only_the_record(tmp_path):
+    """A calibration that cannot be applied leaves the earlier reduction's wavelength and data unchanged, and no
+    calibration record: a failed reduction never keeps the earlier one (#1163 review, D2 and D8)"""
     # Arrange - reduced with REFERENCE, then a file with another wavelength and an invalid error
     reducer, workspace = _reducer(REFERENCE)
-    before = (workspace.get_wavelength(True, True), workspace.get_applied_calibration())
+    wavelength_before = workspace.get_wavelength(True, True)
     # copies: the reducer may hand back views of the workspace's arrays
     data_before = {
         sub_run: [np.array(a, copy=True) for a in reducer.get_diffraction_data(sub_run)] for sub_run in (1, 2)
@@ -605,15 +605,16 @@ def test_unstatable_calibration_keeps_the_wavelength(tmp_path):
         )
 
     # Assert
-    assert (workspace.get_wavelength(True, True), workspace.get_applied_calibration()) == before
+    assert not workspace.has_applied_calibration()
+    assert workspace.get_wavelength(True, True) == wavelength_before
     for sub_run, arrays in data_before.items():
         for got, expected in zip(reducer.get_diffraction_data(sub_run), arrays):
             np.testing.assert_array_equal(got, expected)
 
 
-def test_failed_reduction_keeps_the_saved_description(tmp_path, monkeypatch):
-    """A re-reduction that fails before it reduces anything leaves the earlier reduction whole: a save writes its
-    data, record, sub-runs, calibration file and vanadium run, never the failed one's (#1163 code review)"""
+def test_failed_reduction_cannot_be_saved(tmp_path, monkeypatch):
+    """A re-reduction that fails before it reduces anything still leaves no calibration record, so a save is
+    refused and writes nothing: neither the earlier reduction nor a mix with the failed one (#1163 review, D2)"""
     # Arrange - sub-runs 1-2 reduced with REFERENCE; sub-run 3 then fails loading its vanadium
     reducer, _ = _reducer(REFERENCE)
 
@@ -627,19 +628,10 @@ def test_failed_reduction_keeps_the_saved_description(tmp_path, monkeypatch):
         )
     path = tmp_path / "reduced.h5"
 
-    # Act
-    reducer.save_diffraction_data(str(path))
-
-    # Assert
-    project = HidraProjectFile(str(path), HidraProjectFileMode.READONLY)
-    try:
-        record = project.read_reduction_provenance()
-        assert list(project.read_sub_runs()) == [1, 2]
-        assert project.read_applied_calibration().source is CalibrationSource.FILE
-    finally:
-        project.close()
-    assert record["source"] == "file" and record["calibration_file"] == REFERENCE
-    assert record.get("vanadium_run") is None
+    # Act / Assert
+    with pytest.raises(RuntimeError, match="no applied calibration"):
+        reducer.save_diffraction_data(str(path))
+    assert not path.exists()
 
 
 def test_failed_close_keeps_the_save_error(tmp_path, monkeypatch):

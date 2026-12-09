@@ -3873,12 +3873,13 @@ callers never compare shift components, rotations, 2θ₀, wavelength or errors 
   reported, and the save's own error is raised. The reduced-data writer checks every pattern's shape before it
   writes anything.
 - **Review of #1163 (2026-12-08), further rules:**
-  - **A reduction builds its record before it changes the workspace**, and clears the workspace's record once it
-    starts changing it: a failed reduction leaves no record, never an earlier one or a new wavelength under it.
+  - **A reduction clears the workspace's record first, and builds the new one before it changes the wavelength or
+    data** (ekapadi D2; user decision, 2026-12-09: clear at the very start). A reduction that fails at any step,
+    a bad calibration file or vanadium run included, leaves no record, so its data cannot be saved or analysed
+    until they are reduced again; the earlier wavelength and data are kept if it fails before changing them.
     What a save writes beside the data (sub-runs, vanadium run, instrument and calibration file, settings) is
-    stored on the `ReductionApp` only once the reduction succeeds, so a reduction that fails before it changes
-    the workspace leaves the earlier reduction whole. A failure to close the file after a failed save is reported;
-    the save's own error is raised.
+    stored on the `ReductionApp` only once the reduction succeeds. A failure to close the file after a failed save
+    is reported; the save's own error is raised.
   - **An optimizer status must be a whole number** (`pyrs.core.calibration_status.exit_code`): 1.7 is refused, never
     truncated to 1, by `AppliedCalibration`, by `HidraSetup.load_calibration_file` (naming the file) and by
     `HidraSetup.set_calibration_record` (naming the project file).

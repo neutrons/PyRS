@@ -17,7 +17,7 @@ def test_non_calibration_file_raises(file_name):
     project file and .nxs.h5 raw event data"""
     # Arrange
     reducer = ReductionApp()
-    reducer._hydra_ws = SimpleNamespace(get_detector_shift=lambda: None)
+    reducer._hydra_ws = SimpleNamespace(get_detector_shift=lambda: None, clear_applied_calibration=lambda: None)
 
     # Act / Assert
     with pytest.raises(ValueError, match="must be a .json or .nxs file|raw event data"):

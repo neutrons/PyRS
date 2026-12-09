@@ -173,8 +173,11 @@ class ReductionApp:
         -------
 
         """
+        # a reduction that fails, at any step, leaves the workspace with no calibration record, never the earlier
+        # one (ekapadi D2, user decision 2026-12-09); the new record is set only once the reduction succeeds
+        self._hydra_ws.clear_applied_calibration()
         # what a save writes beside the data (sub-runs, vanadium, instrument, settings) is kept as locals and stored
-        # only once the reduction succeeds: a failed reduction leaves the previous one's whole description (#1163)
+        # only once the reduction succeeds (#1163)
         # Check inputs
         if (sub_runs is None) or (len(sub_runs) == 0):  # None or empty list
             reduced_sub_runs = self._hydra_ws.get_sub_runs()
@@ -208,8 +211,8 @@ class ReductionApp:
             instrument.use_workspace_calibration(self._hydra_ws, reduced_sub_runs)
         # END-IF
         instrument.set_mask_record(self._hydra_ws.get_detector_mask_source())
-        # built (and so checked) before anything changes the workspace, its wavelength included: a calibration that
-        # cannot be stated leaves the workspace as it was (#1141)
+        # built (and so checked) before the workspace's wavelength or data change: a calibration that cannot be
+        # stated leaves them as they were (#1141)
         applied = AppliedCalibration.from_instrument(
             instrument,
             l2=reduction_l2(self._hydra_ws, reduced_sub_runs),
@@ -224,9 +227,6 @@ class ReductionApp:
             # no vanadium
             van_array = None
 
-        # from here the workspace changes; a reduction that fails part-way must leave its data with no calibration
-        # record rather than the earlier one (#1141)
-        self._hydra_ws.clear_applied_calibration()
         if calibration_file is not None:
             self._hydra_ws.set_wavelength(instrument.get_wavelength(None), True)
         elif instrument.calibration_source is CalibrationSource.NONE:
