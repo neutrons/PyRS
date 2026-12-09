@@ -1530,6 +1530,18 @@ class HidraWorkspace:
         self._require_rows_match(sample_logs.subruns.raw_copy(), source="the replacement sample logs")
         self._sample_logs = sample_logs
 
+    def set_nominal_wavelength(self, wavelength: float) -> None:
+        """Set the uncalibrated wavelength of every sub-run, and forget any calibrated one.
+
+        A reduction without a calibration file calls it, so that data reduced again without one are not saved with
+        an earlier calibration file's wavelength (#1163 review).
+
+        Args:
+            wavelength: The nominal wavelength (A) of the run's monochromator setting.
+        """
+        self.set_wavelength(float(wavelength), False)
+        self._wave_length_calibrated_dict = None
+
     def set_wavelength_from_value(self, wavelength):
         """Set the universal wavelength (not per-subrun).
 

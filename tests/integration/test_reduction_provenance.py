@@ -12,6 +12,7 @@ from pyrs.core.instrument_geometry import DENEXDetectorGeometry, DENEXDetectorSh
 from pyrs.core.monosetting import MonoSetting
 from pyrs.core.nexus_conversion import NeXusConvertingApp
 from pyrs.core.powder_pattern import ReductionApp
+from pyrs.core.reduction_manager import HB2BReductionManager
 from pyrs.core.workspaces import HidraWorkspace
 from pyrs.projectfile import HidraProjectFile, HidraProjectFileMode  # type: ignore
 from pyrs.utilities.calibration_file_io import read_calibration_json_file, write_calibration_to_json
@@ -797,3 +798,71 @@ def test_non_text_stored_record_still_loads(tmp_path):
 
     # Assert
     assert not loaded.has_applied_calibration()
+
+
+def test_rereduction_without_file_saves_nominal_wavelength(tmp_path):
+    """Reduced with a calibration file, then again without one: the file saves the nominal wavelength its record
+    states, never the earlier file's calibrated one (#1163 review)"""
+    # Arrange
+    reducer, _ = _reducer(REFERENCE)
+
+    # Act
+    reducer.reduce_data(sub_runs=[1, 2], instrument_file=None, calibration_file=None, mask=None, num_bins=256)
+    path = tmp_path / "rereduced.h5"
+    reducer.save_diffraction_data(str(path))
+
+    # Assert
+    project = HidraProjectFile(str(path), HidraProjectFileMode.READONLY)
+    saved, recorded = project.read_wavelengths(), project.read_applied_calibration()
+    project.close()
+    assert recorded.source is CalibrationSource.NONE
+    assert float(saved) == recorded.wavelength
+    # guard: REFERENCE's wavelength is not the nominal one, or the check above tests nothing
+    assert float(read_calibration_json_file(REFERENCE)[2]) != recorded.wavelength
+
+
+def test_wavelength_unlike_the_record_fails_the_save(tmp_path):
+    """A workspace wavelength changed after its reduction contradicts the record: the save writes nothing"""
+    # Arrange
+    reducer, workspace = _reducer()
+    workspace.set_wavelength(1.6, False)
+    path = tmp_path / "contradicting.h5"
+
+    # Act / Assert
+    with pytest.raises(RuntimeError, match="wavelength 1.6 A differs"):
+        reducer.save_diffraction_data(str(path))
+    assert not path.exists()
+
+
+def test_save_after_another_reducer_raises(tmp_path):
+    """Two reducers on one workspace: the first cannot save data and a record the second produced, beside its
+    own sub-runs, vanadium and settings (#1163 review)"""
+    # Arrange
+    first, workspace = _reducer()
+    second = ReductionApp()
+    second.load_hidra_workspace(workspace)
+    second.reduce_data(sub_runs=[1], instrument_file=None, calibration_file=REFERENCE, mask=None, num_bins=256)
+    path = tmp_path / "mixed.h5"
+
+    # Act / Assert
+    with pytest.raises(RuntimeError, match="this reducer did not produce"):
+        first.save_diffraction_data(str(path))
+    assert not path.exists()
+    second.save_diffraction_data(str(tmp_path / "second.h5"))  # the reducer that produced them still can
+
+
+def test_manager_rereduction_clears_the_record():
+    """Reducing again through HB2BReductionManager directly resets the data, and with them their record: it no
+    longer describes them (#1163 review)"""
+    # Arrange
+    _, workspace = _reducer(REFERENCE)
+    manager = HB2BReductionManager()
+    manager.init_session("direct", workspace)
+
+    # Act
+    manager.reduce_diffraction_data(
+        "direct", apply_calibrated_geometry=False, num_bins=256, sub_run_list=[1, 2], mask=None, mask_id=None
+    )
+
+    # Assert
+    assert not workspace.has_applied_calibration()

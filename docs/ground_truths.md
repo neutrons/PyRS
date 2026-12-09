@@ -3891,6 +3891,17 @@ callers never compare shift components, rotations, 2θ₀, wavelength or errors 
   - **An appended file's calibration is read from that file alone**, and only while the data before it still carry
     one. Combined data that lose their record keep the reason (`calibration_mismatches`), which the refusal and
     CombineRuns' warnings name.
+- **Review of #1163 (2026-12-09), the saved wavelength and who may save:**
+  - **A reduction without a calibration file sets the nominal wavelength** (`HidraWorkspace.set_nominal_wavelength`)
+    and forgets any calibrated one. Before this, reducing again without a calibration file kept the earlier file's
+    wavelength: HB2B_3510 saved 1.5306 Å beside a record of 1.54 Å, nominal. A fresh run already holds the nominal
+    wavelength from NeXus conversion, so its results do not change.
+  - **A save refuses a wavelength that differs from its record's**, and writes nothing.
+  - **Only the `ReductionApp` that set a workspace's record may save it.** The record sits on the workspace and the
+    sub-runs, vanadium run and settings on the reducer, so a second reducer on the same workspace would otherwise
+    mix the two in one file.
+  - **`HB2BReductionManager.reduce_diffraction_data` clears the record** when it resets the reduced data;
+    `ReductionApp` sets the new one once its reduction succeeds.
 - **Stress/strain analysis refuses data without a known calibration** ("option 2", user decision): the Strain/Stress
   viewer's loader (the reason shown through `failureMsg`) and `StrainField(filename=...)` itself, so scripts are
   covered too.

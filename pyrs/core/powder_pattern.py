@@ -2,6 +2,7 @@ from pyrs.core import reduction_manager
 from pyrs.core import mask_util
 from pyrs.core.instrument_geometry import HidraSetup
 from pyrs.core.calibration import AppliedCalibration, reduction_l2, run_monosetting
+from pyrs.core.calibration_source import CalibrationSource
 from pyrs.projectfile import HidraProjectFile, HidraProjectFileMode  # type: ignore
 from pyrs.utilities import calibration_file_io
 from matplotlib import pyplot as plt
@@ -59,6 +60,9 @@ class ReductionApp:
         self._van_file = None
         self._instrument = None  # HidraSetup: the instrument and the calibration reduce_data applied (#1053)
         self._reduction_settings = None  # the binning and extra mask reduce_data used (#1068)
+        # the record reduce_data set on the workspace: a save refuses a workspace that another reducer has since
+        # re-reduced, whose record no longer matches this reducer's sub-runs, vanadium and settings (#1163 review)
+        self._applied = None
 
         return
 
@@ -225,6 +229,9 @@ class ReductionApp:
         self._hydra_ws.clear_applied_calibration()
         if calibration_file is not None:
             self._hydra_ws.set_wavelength(instrument.get_wavelength(None), True)
+        elif instrument.calibration_source is CalibrationSource.NONE:
+            # a re-reduction without a calibration file must not keep an earlier file's wavelength (#1163 review)
+            self._hydra_ws.set_nominal_wavelength(applied.wavelength)
 
         self._reduction_manager.reduce_diffraction_data(
             self._session,
@@ -262,6 +269,7 @@ class ReductionApp:
         self._van_file = van_file
         self._instrument = instrument
         self._hydra_ws.set_applied_calibration(applied)
+        self._applied = applied
 
     def plot_reduced_data(self, sub_run_number=None):
         if sub_run_number is None:
@@ -298,7 +306,18 @@ class ReductionApp:
         # both calibration records must be writable before the file is opened: a save that cannot record its
         # calibration fails and writes nothing (#1141)
         applied = self._hydra_ws.get_applied_calibration()
+        if applied is not self._applied:
+            raise RuntimeError(
+                f"cannot save {file_name}: workspace {self._hydra_ws.name!r} holds data this reducer did not produce "
+                "(another reduction has changed it since, or this reducer has not reduced it); reduce it again"
+            )
         HidraProjectFile.check_reduction_provenance(instrument=self._instrument, applied=applied)
+        written = self._hydra_ws.get_wavelength(False, False)
+        if isinstance(written, (float, np.floating)) and float(written) != applied.wavelength:
+            raise RuntimeError(
+                f"cannot save {file_name}: the workspace's wavelength {float(written)} A differs from the "
+                f"{applied.wavelength} A of the calibration its data were reduced with; reduce it again"
+            )
 
         # Generate project file instance
         out_file = HidraProjectFile(file_name, mode)

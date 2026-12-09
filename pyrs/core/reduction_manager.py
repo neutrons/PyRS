@@ -368,6 +368,9 @@ class HB2BReductionManager:
 
         # Reset workspace's 2theta matrix and intensities
         workspace.reset_diffraction_data()
+        # the reset data no longer carry the calibration that was applied to them; ReductionApp records the new one
+        # once its reduction succeeds (#1163 review)
+        workspace.clear_applied_calibration()
         # an engine from an earlier call holds that call's workspace, geometry and calibration (#1163 review)
         self._last_reduction_engine = None
         self._last_engine_position = None
