@@ -666,3 +666,21 @@ def test_refused_record_changes_nothing(calibrated, key, value):
 
     # Assert
     assert calibrated.calibration_record() == record
+
+
+def test_refused_workspace_record_changes_nothing(calibrated):
+    """As :func:`test_refused_record_changes_nothing`, for a workspace's own shift, which is read separately"""
+    # Arrange
+    record = calibrated.calibration_record()
+    damaged = {
+        "source": "workspace",
+        "lambda_source": "workspace",
+        "calibration": dict(SHIFT.convert_to_dict(), Shift_x="text"),
+    }
+
+    # Act
+    with pytest.raises(ValueError, match="run.h5: recorded calibration cannot be read"):
+        calibrated.set_calibration_record(damaged, where="run.h5")
+
+    # Assert
+    assert calibrated.calibration_record() == record

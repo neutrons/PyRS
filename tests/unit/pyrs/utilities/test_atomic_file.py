@@ -156,3 +156,21 @@ def test_replace_file_during_another_save(tmp_path):
 
     # Assert
     assert target.read_text() == "first" and os.listdir(tmp_path) == ["run.h5"]
+
+
+def test_replace_file_keeps_the_permissions(tmp_path):
+    """A group-writable file stays so for the rest of the group, whoever saves it"""
+    # Arrange
+    target = tmp_path / "run.h5"
+    target.touch()
+    target.chmod(0o664)
+
+    def write_private(temporary):
+        _write("new")(temporary)
+        os.chmod(temporary, 0o600)
+
+    # Act
+    replace_file(target, write_private)
+
+    # Assert
+    assert target.read_text() == "new" and target.stat().st_mode & 0o777 == 0o664

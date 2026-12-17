@@ -540,7 +540,8 @@ def test_failed_close_keeps_the_save_error(tmp_path, monkeypatch):
         reducer.save_diffraction_data(str(tmp_path / "reduced.h5"))
 
 
-def test_failed_rereduction_leaves_no_record(monkeypatch):
+@pytest.mark.parametrize("error", [RuntimeError, KeyboardInterrupt])
+def test_failed_rereduction_leaves_no_record(monkeypatch, error):
     """A re-reduction that fails part-way leaves its data with no calibration record, never the earlier one
     (#1141 review)"""
     # Arrange - sub-run 1 is reduced again, then sub-run 2 fails
@@ -550,13 +551,13 @@ def test_failed_rereduction_leaves_no_record(monkeypatch):
 
     def fails_on_sub_run_2(workspace, sub_run, *args, **kwargs):
         if sub_run == 2:
-            raise RuntimeError("sub-run 2 failed")
+            raise error("sub-run 2 failed")
         return reduce_sub_run(workspace, sub_run, *args, **kwargs)
 
     monkeypatch.setattr(reducer._reduction_manager, "reduce_sub_run_diffraction", fails_on_sub_run_2)
 
     # Act
-    with pytest.raises(RuntimeError, match="sub-run 2 failed"):
+    with pytest.raises(error, match="sub-run 2 failed"):
         reducer.reduce_data(sub_runs=[1, 2], instrument_file=None, calibration_file=None, mask=None, num_bins=256)
 
     # Assert - no sub-run 1 reduced again beside the rest, and the wavelength of neither reduction is mislabelled

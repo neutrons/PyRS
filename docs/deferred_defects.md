@@ -225,3 +225,6 @@ without renumbering.
   project file loads with no instrument geometry: NXstress export is unavailable for it, and its raw counts cannot be
   reduced from the file alone. The geometry is only in the calibration record (`calibration_json`). Found in #1141,
   cited until the second review of #1163 under the wrong number.
+- **DD-39**, 2026-12-17: `PyRsCore.save_peak_fit_result` (`pyrs/core/pyrscore.py`) raises `AttributeError` on every call:
+  it reads `_peak_fit_engine` or `_peak_fitting_dict`, which nothing sets. No PyRS tool calls it (the peak-fitting
+  window saves through `PeakFittingModel.save_fit_result`). Found while testing failed saves for #1163.

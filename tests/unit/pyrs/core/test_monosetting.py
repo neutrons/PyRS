@@ -49,6 +49,23 @@ EARLIER_RANGES = {
 }
 
 
+# each setting's nominal wavelength (angstrom): a calibration's hash and every uncalibrated reduction depend on it
+NOMINAL_WAVELENGTHS = {
+    "Si333": 1.452,
+    "Si511": 1.452,
+    "Si422": 1.540,
+    "Si331": 1.731,
+    "Si400": 1.886,
+    "Si311": 2.275,
+    "Si220": 2.667,
+}
+
+
+def test_nominal_wavelengths_are_unchanged():
+    # Act / Assert
+    assert {setting.name: setting.wavelength for setting in MonoSetting} == NOMINAL_WAVELENGTHS
+
+
 @pytest.mark.parametrize("name, bounds", EARLIER_RANGES.items(), ids=list(EARLIER_RANGES))
 def test_rotation_ranges_are_unchanged(name, bounds):
     """Each setting is selected inside its earlier range and not at its bounds (#1141 review)"""
