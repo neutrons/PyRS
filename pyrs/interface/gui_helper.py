@@ -1,10 +1,10 @@
 # a collection of helper methdos for GUI
 import logging
-import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Optional, Tuple
 
 from pyrs.utilities import checkdatatypes
+from pyrs.utilities.atomic_file import keep_permissions, partial_name, write_and_replace
 from pyrs.utilities.config import Config
 from qtpy.QtWidgets import QLineEdit, QFileDialog, QMessageBox, QComboBox  # type:ignore
 
@@ -179,7 +179,7 @@ def write_nxstress_or_report(parent, filename: str, write: Callable[[str], None]
     if resolved is None:
         return False
     target = Path(resolved)
-    partial = target.with_name(f"{target.stem}.partial{target.suffix}")
+    partial = Path(partial_name(str(target)))
     if partial.exists():
         pop_message(
             parent,
@@ -189,15 +189,15 @@ def write_nxstress_or_report(parent, filename: str, write: Callable[[str], None]
             "error",
         )
         return False
+
+    def write_with_permissions(temporary: str) -> None:
+        write(temporary)
+        keep_permissions(temporary, str(target))
+
     try:
-        write(str(partial))
-        os.replace(partial, target)
+        write_and_replace(str(target), temporary=str(partial), write=write_with_permissions)
         return True
     except Exception as save_err:  # noqa: BLE001 -- see docstring
-        try:
-            partial.unlink(missing_ok=True)
-        except OSError:
-            _logger.exception("Failed to remove partial NXstress file '%s'", partial)
         report_save_failure(parent, str(target), save_err)
         return False
 

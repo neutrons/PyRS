@@ -1468,7 +1468,9 @@ def _to_pointlist_and_peaks(
     Raises
     ------
     RuntimeError
-        The peak collection contains at least two points that overlap (closer than `resolution`)
+        The peak collection contains at least two points that overlap (closer than `resolution`), or the project
+        file's data carry no known calibration (#1141): reduced by PyRS before 3.0, without a calibration file by
+        a 3.0 development version, or an "unknown" or corrupt record
     """
     # load information from a file if it isn't already provided
     closeproject = False
@@ -1480,34 +1482,36 @@ def _to_pointlist_and_peaks(
 
     # create objects from the project file
     if projectfile:
-        # create HidraWorkspace
-        if not hidraworkspace:
-            hidraworkspace = HidraWorkspace()
-            hidraworkspace.load_hidra_project(projectfile, load_raw_counts=False, load_reduced_diffraction=False)
+        # the file is closed however this ends: a refusal or a missing peak tag used to leave it open
+        try:
+            # create HidraWorkspace
+            if not hidraworkspace:
+                hidraworkspace = HidraWorkspace()
+                hidraworkspace.load_hidra_project(projectfile, load_raw_counts=False, load_reduced_diffraction=False)
+            # stress/strain analysis needs data with a known calibration: refused otherwise, naming the file (#1141)
+            hidraworkspace.get_applied_calibration()
 
-        # get the PeakCollection
-        if not peak_collection:
-            peak_tags = projectfile.read_peak_tags()
-            # verify peaks were savsed in the file
-            if len(peak_tags) == 0:
-                raise IOError('File "{}" does not have peaks defined'.format(filename))
-            if peak_tag:  # verify the tag is in the file
-                if peak_tag not in peak_tags:
-                    raise ValueError('Failed to find tag "{}" in file with tags {}'.format(peak_tag, peak_tags))
-            else:
-                # use the only one if nothing is specified
-                if len(peak_tags) == 1:
-                    peak_tag = peak_tags[0]
+            # get the PeakCollection
+            if not peak_collection:
+                peak_tags = projectfile.read_peak_tags()
+                # verify peaks were savsed in the file
+                if len(peak_tags) == 0:
+                    raise IOError('File "{}" does not have peaks defined'.format(filename))
+                if peak_tag:  # verify the tag is in the file
+                    if peak_tag not in peak_tags:
+                        raise ValueError('Failed to find tag "{}" in file with tags {}'.format(peak_tag, peak_tags))
                 else:
-                    raise RuntimeError("Need to specify peak tag: {}".format(peak_tags))
+                    # use the only one if nothing is specified
+                    if len(peak_tags) == 1:
+                        peak_tag = peak_tags[0]
+                    else:
+                        raise RuntimeError("Need to specify peak tag: {}".format(peak_tags))
 
-            # load the peak_tag from the file
-            peak_collection = projectfile.read_peak_parameters(peak_tag)
-
-        # cleanup
-        if closeproject:
-            projectfile.close()
-            del projectfile
+                # load the peak_tag from the file
+                peak_collection = projectfile.read_peak_parameters(peak_tag)
+        finally:
+            if closeproject:
+                projectfile.close()
 
         # verify the subruns are parallel
         if hidraworkspace and hidraworkspace.get_sub_runs() != peak_collection.sub_runs:  # type: ignore

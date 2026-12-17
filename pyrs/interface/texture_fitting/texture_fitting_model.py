@@ -2,13 +2,12 @@ import logging
 import re
 import traceback
 from pathlib import Path
-from shutil import copyfile
 from typing import Optional
 import numpy as np
 import os
 
 # from pyrs.dataobjects import HidraConstants  # type: ignore
-from pyrs.projectfile import HidraProjectFile, HidraProjectFileMode  # type: ignore
+from pyrs.projectfile import HidraProjectFile, HidraProjectFileMode, save_project_file  # type: ignore
 from pyrs.core.pyrscore import PyRsCore
 from pyrs.core.workspaces import HidraWorkspace
 from pyrs.core.summary_generator import SummaryGenerator
@@ -133,9 +132,7 @@ class TextureFittingModel(QObject):
             else:
                 ws = HidraWorkspace(filename)
                 source_project = HidraProjectFile(filename, mode=HidraProjectFileMode.READONLY)
-                # Closed even when loading raises: an open READONLY handle makes a
-                # later save_fit_result(out_file_name == filename) fail to reopen the
-                # same file in READWRITE mode ("file is already open for read-only").
+                # Closed even when loading raises, so a refused file is not left open.
                 # `load_hidra_project` reads eagerly, so closing here is safe.
                 try:
                     ws.load_hidra_project(source_project, False, True)
@@ -232,8 +229,8 @@ class TextureFittingModel(QObject):
 
         If out_file_name is empty or if it matches the parent's current file, this updates the file.
 
-        Otherwise, the parent's file is copied to out_file_name and
-        then the updated peak fit data is written to the copy.
+        Otherwise, out_file_name becomes a copy of the parent's file with the updated peak fit data.
+        Either way the file is replaced only once complete: a failed save leaves both as they were.
 
         :param out_file_name: string absolute fill path for the place to save the file
 
@@ -259,21 +256,21 @@ class TextureFittingModel(QObject):
         # `PeakFittingModel`'s already-working equivalent. Pre-existing bug, found
         # and fixed as a prerequisite for the NXstress hookup above, since this is
         # the exact method that hookup needed to extend.
-        # An empty name means "update the loaded file in place", as documented.
-        if out_file_name and self._curr_file_name != out_file_name:
-            assert self._curr_file_name is not None, "save_fit_result called before a project was loaded"
-            copyfile(self._curr_file_name, out_file_name)
-            current_project_file = out_file_name
-        else:
-            assert self._curr_file_name is not None, "save_fit_result called before a project was loaded"
-            current_project_file = self._curr_file_name
+        # data without a known calibration are not saved as .h5, checked before any file is copied or written
+        # (#1141); the NXstress save above does not check yet: #1132 writes and checks the calibration there
+        if self.ws is None:
+            raise RuntimeError("save_fit_result called before a workspace was set")
+        self.ws.get_applied_calibration()
 
-        project_h5_file = HidraProjectFile(current_project_file, mode=HidraProjectFileMode.READWRITE)
-        peakcollections = fit_result.peakcollections
-        for peak in peakcollections:
-            project_h5_file.write_peak_parameters(peak)
-        project_h5_file.save(False)
-        project_h5_file.close()
+        if self._curr_file_name is None:
+            raise RuntimeError("save_fit_result called before a project was loaded")
+
+        def write(project: HidraProjectFile) -> None:
+            for peak in fit_result.peakcollections:
+                project.write_peak_parameters(peak)
+
+        # an empty name means "update the loaded file", as documented
+        save_project_file(out_file_name or self._curr_file_name, write, update_from=self._curr_file_name)
 
     def load_pole_data(self, peak_id, intensity, eta, peak_center, scan_index):
         if self._polefigureinterface is None:

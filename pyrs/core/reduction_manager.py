@@ -28,8 +28,9 @@ class HB2BReductionManager:
         self._curr_workspace = None
         self._session_dict = dict()  # [Project name/ID] = workspace / counts vector
 
-        # Reduction engine
+        # Reduction engine, and the (2theta, L2) its instrument was built for in the current reduction
         self._last_reduction_engine = None
+        self._last_engine_position = None
 
         # Vanadium
         self._van_ws = None
@@ -179,8 +180,8 @@ class HB2BReductionManager:
         #
         # Opened READONLY unconditionally: this method only ever reads, and it
         # closes the handle before returning, so no caller can write through it.
-        # Every save path opens its own READWRITE handle by filename --
-        # `ReductionApp.save_diffraction_data` (in `powder_pattern.py`),
+        # Every save path opens its own handle by filename --
+        # `ReductionApp.save_diffraction_data` (in `powder_pattern.py`, a new file),
         # `TextureFittingModel.save_fit_result` and `PeakFittingModel.save_fit_result`.
         #
         # It previously chose the mode from `os.access(..., os.W_OK)`, i.e. from
@@ -367,37 +368,47 @@ class HB2BReductionManager:
 
         # Reset workspace's 2theta matrix and intensities
         workspace.reset_diffraction_data()
+        # the reset data no longer carry the calibration that was applied to them; ReductionApp records the new one
+        # once its reduction succeeds (#1163 review)
+        workspace.clear_applied_calibration()
+        # an engine from an earlier call holds that call's workspace, geometry and calibration (#1163 review)
+        self._last_reduction_engine = None
+        self._last_engine_position = None
 
-        for sub_run in sub_run_list:
-            if eta_step is None:
-                # reduce sub run
-                self.reduce_sub_run_diffraction(
-                    workspace,
-                    sub_run,
-                    det_pos_shift,
-                    mask_vec_tuple=(mask_id, mask_vec),
-                    min_2theta=min_2theta,
-                    max_2theta=max_2theta,
-                    num_bins=num_bins,
-                    delta_2theta=delta_2theta,
-                    vanadium_counts=vanadium_counts,
-                )
-            else:
-                # reduce sub run texture
-                self.reduce_sub_run_texture(
-                    workspace,
-                    sub_run,
-                    det_pos_shift,
-                    mask_vec_tuple=(mask_id, mask_vec),
-                    min_2theta=min_2theta,
-                    max_2theta=max_2theta,
-                    num_bins=num_bins,
-                    vanadium_counts=vanadium_counts,
-                    eta_step=eta_step,
-                    eta_min=eta_min,
-                    eta_max=eta_max,
-                    delta_2theta=delta_2theta,
-                )
+        try:
+            for sub_run in sub_run_list:
+                if eta_step is None:
+                    # reduce sub run
+                    self.reduce_sub_run_diffraction(
+                        workspace,
+                        sub_run,
+                        det_pos_shift,
+                        mask_vec_tuple=(mask_id, mask_vec),
+                        min_2theta=min_2theta,
+                        max_2theta=max_2theta,
+                        num_bins=num_bins,
+                        delta_2theta=delta_2theta,
+                        vanadium_counts=vanadium_counts,
+                    )
+                else:
+                    # reduce sub run texture
+                    self.reduce_sub_run_texture(
+                        workspace,
+                        sub_run,
+                        det_pos_shift,
+                        mask_vec_tuple=(mask_id, mask_vec),
+                        min_2theta=min_2theta,
+                        max_2theta=max_2theta,
+                        num_bins=num_bins,
+                        vanadium_counts=vanadium_counts,
+                        eta_step=eta_step,
+                        eta_min=eta_min,
+                        eta_max=eta_max,
+                        delta_2theta=delta_2theta,
+                    )
+        except BaseException:  # also an interrupt: no sub-runs reduced beside others that are not (#1163 review)
+            workspace.reset_diffraction_data()
+            raise
 
     def setup_reduction_engine(self, workspace, sub_run, geometry_calibration):
         """Setup reduction engine to reduce data (workspace or vector) to 2-theta ~ I
@@ -417,13 +428,9 @@ class HB2BReductionManager:
         two_theta = workspace.get_detector_2theta(sub_run)
         l2 = workspace.get_l2(sub_run)
 
-        if sub_run > 1:
-            rebuild_instrument = two_theta != workspace.get_detector_2theta(sub_run - 1)
-        else:
-            rebuild_instrument = True
-
-        if self._last_reduction_engine is None:
-            rebuild_instrument = True
+        # reused only for the detector position it was built for: compared with the engine itself, never with
+        # sub-run `n - 1`, which need not exist or be the one reduced last (DD-2, #1163 review)
+        rebuild_instrument = self._last_reduction_engine is None or self._last_engine_position != (two_theta, l2)
 
         # Convert 2-theta from DAS convention to Mantid/PyRS convention
         mantid_two_theta = -two_theta
@@ -438,6 +445,7 @@ class HB2BReductionManager:
             # Set up reduction engine
             reduction_engine.set_experimental_data(mantid_two_theta, l2, raw_count_vec)
             reduction_engine.build_instrument(geometry_calibration)
+            self._last_engine_position = (two_theta, l2)
 
         return reduction_engine
 

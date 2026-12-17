@@ -4,6 +4,7 @@ import pytest
 
 from pyrs.dataobjects.constants import DEFAULT_POINT_RESOLUTION
 from pyrs.dataobjects.fields import fuse_scalar_field_samples, ScalarFieldSample, StrainField, StressField
+from tests.util.project_file_helpers import write_strain_project
 
 to_megapascal = StressField.to_megapascal
 
@@ -478,17 +479,35 @@ def test_interpolate_volume_scan(data_interpolate_volume_scan, allclose_with_sor
 #######################################
 
 
+@pytest.fixture(scope="session")
+def strain_projects(tmp_path_factory, test_data_dir):
+    """Project files with the sample positions of runs 1331, 1332, 1327 and 1328, a synthetic `peak0` (d-reference
+    1.0) and a calibration record. The historic files record no calibration, which stress/strain analysis refuses
+    (#1141); the expected counts, bins and NaNs below come from the positions, which are copied."""
+    folder = tmp_path_factory.mktemp("strain_projects")
+    return [
+        str(
+            write_strain_project(
+                folder / f"HB2B_{run}.h5",
+                positions_from=pjoin(test_data_dir, f"HB2B_{run}.h5"),
+                peak_tags={"peak0": 1.0},
+            )
+        )
+        for run in (1331, 1332, 1327, 1328)
+    ]
+
+
 @pytest.mark.integration
-def test_combine_strains_1(test_data_dir):
+def test_combine_strains_1(strain_projects):
     r"""Combine strains along the same direction with StrainField.fuse_strains"""
     #
     # Load the strains from the project files
-    file_names = [f"HB2B_{run_number}.h5" for run_number in (1331, 1332, 1327, 1328)]
-    strains = [StrainField(filename=pjoin(test_data_dir, file_name), peak_tag="peak0") for file_name in file_names]
+    strains = [StrainField(filename=file_name, peak_tag="peak0") for file_name in strain_projects]
     #
     # Fuse the strains, assume they were taken along the same direction
     strain = StrainField.fuse_strains(*strains)
     assert np.all(np.isfinite(strain.values))  # all sample points have a finite value
+    file_names = [f"HB2B_{run}.h5" for run in (1331, 1332, 1327, 1328)]
     assert strain.filenames == file_names
     assert len(strain.peak_collections) == len(file_names)
     for peaks_obs, peaks_exp in zip(strain.peak_collections, [s.peak_collections[0] for s in strains]):
@@ -520,11 +539,10 @@ def test_combine_strains_1(test_data_dir):
 
 
 @pytest.fixture(scope="session")
-def data_stack_strains_1(test_data_dir):
+def data_stack_strains_1(strain_projects):
     #
     # Load the individual strains from the project files
-    file_names = [f"HB2B_{run_number}.h5" for run_number in (1331, 1332, 1327, 1328)]
-    strains = [StrainField(filename=pjoin(test_data_dir, file_name), peak_tag="peak0") for file_name in file_names]
+    strains = [StrainField(filename=file_name, peak_tag="peak0") for file_name in strain_projects]
     #
     # Combine strains strain11, strain22, strain33 objects.
     # strain11, strain22, strain33 are defined on sets of samples that overlap partially
@@ -555,11 +573,10 @@ def test_stack_strains_1(data_stack_strains_1):
 
 
 @pytest.fixture(scope="session")
-def data_create_stress_1(test_data_dir):
+def data_create_stress_1(strain_projects):
     #
     # Load the individual strains from the project files
-    file_names = [f"HB2B_{run_number}.h5" for run_number in (1331, 1332, 1327, 1328)]
-    strains = [StrainField(filename=pjoin(test_data_dir, file_name), peak_tag="peak0") for file_name in file_names]
+    strains = [StrainField(filename=file_name, peak_tag="peak0") for file_name in strain_projects]
     #
     # Combine strains strain11, strain22, strain33 objects to ensure overlap of sample points
     sample_count_total = sum([len(s) for s in strains])

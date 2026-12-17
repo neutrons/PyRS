@@ -14,7 +14,9 @@ without renumbering.
   `Config.loadEnv` is never validated. The gap is in `neutrons_standard.Config`, which has no validation hook.
 - **DD-2**, 2026-10-20: a workspace's sub-runs must be in increasing order, which nothing needs, and about ten
   sites use a sub-run number as an array position, so they break on any workspace whose sub-runs do not run
-  1..N. Each site has a strict `xfail` test.
+  1..N. Each site has a strict `xfail` test. `FitCalibration` has two, in one loop: `get_diff_peaks(sub_run - 1)`
+  and `_raw_labels`, which would name the wrong powder in a calibration's provenance; fix both together. (The
+  reduction engine's site was fixed in #1163.)
 - **DD-3**, 2026-10-21: strain/stress viewer: loading a project file with no peak collections as e22 or e33
   raises `IndexError`.
 - **DD-4**, 2026-10-21: strain/stress viewer: `Controller.fileSelected` is never called, and calls
@@ -23,7 +25,8 @@ without renumbering.
   loaded back. `PeakLinesSetupView.save_json` writes `nexus_file` only when a file is loaded, but `load_json`
   reads it unconditionally and raises `KeyError`.
 
-- **DD-10**, 2026-11-09: a legacy save truncates its destination on open, so a failed write destroys an
+- ~~**DD-10**~~ **Fixed** (#1163): every project-file save writes a temporary sibling and replaces the destination only
+  once complete (`pyrs.projectfile.save_project_file`). Originally: 2026-11-09: a legacy save truncates its destination on open, so a failed write destroys an
   existing file of that name. `HidraProjectFile(path, "w")` opens with `h5py.File(path, "w")`, which empties
   the file before anything is written; any error after that -- a refused write, a full disk -- leaves a
   truncated `.h5` where the user's file was. NXstress saves avoid this by writing a temporary sibling and
@@ -213,3 +216,15 @@ without renumbering.
   `TextureFittingModel.from_json(filename)` with one argument; it needs `(filename, fit_range_table)`, so the
   menu action raises `TypeError` out of a Qt slot (`texture_fitting_viewer.py:1186`, `texture_fitting_crtl.py:225`).
   Found while moving `from_json` onto the checked peak-range reader (#1147).
+- **DD-37**, 2026-12-09: `FitCalibration.set_inst_shifts_wl` (`pyrs/calibration/mantid_peakfit_calibration.py`)
+  stores the fitted wavelength as the workspace's uncalibrated one (`set_wavelength(params[7], False)`). A
+  `ReductionApp` reduction of that workspace without a calibration file then records the nominal wavelength
+  beside the fitted one, and its save is refused ("the workspace's wavelength ... differs"). No PyRS workflow
+  saves such a workspace; found in the review of #1163.
+- **DD-38**, 2026-12-17: `ReductionApp.save_diffraction_data` writes no `instrument/geometry setup` group, so a reduced
+  project file loads with no instrument geometry: NXstress export is unavailable for it, and its raw counts cannot be
+  reduced from the file alone. The geometry is only in the calibration record (`calibration_json`). Found in #1141,
+  cited until the second review of #1163 under the wrong number.
+- **DD-39**, 2026-12-17: `PyRsCore.save_peak_fit_result` (`pyrs/core/pyrscore.py`) raises `AttributeError` on every call:
+  it reads `_peak_fit_engine` or `_peak_fitting_dict`, which nothing sets. No PyRS tool calls it (the peak-fitting
+  window saves through `PeakFittingModel.save_fit_result`). Found while testing failed saves for #1163.

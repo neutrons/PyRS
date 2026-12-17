@@ -63,3 +63,24 @@ def test_rewriting_every_mask_may_change_the_axis(tmp_path, rewritten):
     # Assert
     axis, _ = stored(path)
     np.testing.assert_array_equal(axis, OTHER_AXIS)
+
+
+def test_mismatched_pattern_writes_nothing(tmp_path):
+    """A pattern whose shape is not the axis's is refused before anything is written: the file keeps its axis and
+    its patterns, never the new axis beside the old patterns (#1163 review)"""
+    # Arrange - both masks rewritten, so the new axis passes the guard; the second pattern has the old shape
+    path = tmp_path / "project.h5"
+    write(path, HidraProjectFileMode.OVERWRITE, AXIS, ["main", "wedge"])
+    new_axis = np.tile(np.linspace(60.0, 70.0, 3), (2, 1))
+    project = HidraProjectFile(str(path), HidraProjectFileMode.READWRITE)
+
+    # Act
+    with pytest.raises(RuntimeError, match="different from intensities .* of mask wedge"):
+        project.write_reduced_diffraction_data_set(
+            new_axis, {"main": np.zeros(new_axis.shape), "wedge": np.zeros(AXIS.shape)}, None
+        )
+    project.close()
+
+    # Assert
+    axis, _ = stored(path)
+    np.testing.assert_array_equal(axis, AXIS)

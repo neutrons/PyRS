@@ -277,6 +277,22 @@ def _assert_calibration_file(path, values, errors):
     np.testing.assert_array_equal(written_errors, errors)
 
 
+def test_si511_export_uses_its_own_names(refined, tmp_path, shared, monkeypatch):
+    """A run on Si511 is archived as Si511, no longer under Si333's names (#1163 review: Si511 was an alias)"""
+    # Arrange
+    gui_model, _ = refined
+    monkeypatch.setattr(gui_model._calibration_obj, "monosetting", MonoSetting.getFromRotation(0.0))
+
+    # Act
+    written = gui_model.export_calibration(latest=False, latest_mono=True, archive=True)
+
+    # Assert
+    names = sorted(os.path.relpath(path, tmp_path) for path in written)
+    archived = [name for name in names if os.path.basename(name).startswith("HB2B_CAL_")]
+    assert len(archived) == 1 and os.path.dirname(archived[0]) == "shared/CALIBRATION/Si511"
+    assert sorted(set(names) - set(archived)) == ["shared/CALIBRATION/HB2B_Latest_Si511.json"]
+
+
 def test_export_writes_the_shared_files(refined, tmp_path, shared):
     # Arrange
     gui_model, _ = refined

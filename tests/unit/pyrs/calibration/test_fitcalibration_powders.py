@@ -94,3 +94,18 @@ def test_sy_tolerance_is_exclusive_at_2_mm():
 
     # Assert
     assert fit._keep_subrun_list.tolist() == [True, False]
+
+
+@pytest.mark.xfail(reason="DD-2: the standard is looked up as `sub_run - 1`", raises=AssertionError, strict=True)
+def test_raw_labels_name_their_sub_runs_powder():
+    """With sub-runs [2, 3], sub-run 2 is the first one measured, so its labels name the first powder"""
+    # Arrange
+    fit = _calibration([62.0, 12.0])
+    fit._hidra_ws.get_sub_runs = lambda: np.array([2, 3])
+    fit._hidra_ws.reduction_masks = ["eta_0"]
+
+    # Act
+    labels = fit._raw_labels(2, np.array([0]), 0, 1)
+
+    # Assert
+    assert labels[0][1] == NI.name

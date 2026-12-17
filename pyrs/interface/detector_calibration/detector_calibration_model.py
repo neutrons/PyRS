@@ -29,6 +29,7 @@ from pyrs.calibration.powder_standards import HB2B_STANDARDS, standard_for_sy
 from pyrs.calibration.ring_extraction import column_at_two_theta
 from pyrs.core.detector_model import DetectorModel, to_shift
 from pyrs.core.instrument_geometry import DENEXDetectorGeometry, DENEXDetectorShift
+from pyrs.utilities.atomic_file import write_and_replace
 from pyrs.utilities.calibration_file_io import read_calibration_file, write_calibration_to_json
 
 # terminal only, no log file: the files each Export wrote, or what was written when a write fails partway (#1087)
@@ -210,14 +211,12 @@ def _replace_atomically(file_name: str, write: Callable[[str], None]) -> None:
     folder, name = os.path.split(os.path.abspath(file_name))
     handle, temporary = tempfile.mkstemp(prefix=f".{name}.", suffix=os.path.splitext(name)[1], dir=folder)
     os.close(handle)
-    try:
-        write(temporary)
-        _share_with_folder_group(temporary, CALIBRATION_FILE_MODE)
-        os.replace(temporary, file_name)
-    except BaseException:
-        if os.path.exists(temporary):
-            os.remove(temporary)
-        raise
+
+    def write_shared(path: str) -> None:
+        write(path)
+        _share_with_folder_group(path, CALIBRATION_FILE_MODE)
+
+    write_and_replace(os.path.join(folder, name), temporary=temporary, write=write_shared)
 
 
 def default_mask_file() -> Optional[str]:

@@ -9,6 +9,14 @@ import hashlib
 import json
 import math
 import os
+from typing import Any, Dict
+
+from mantid.kernel import Logger
+
+from pyrs.core.calibration_source import CalibrationSource, LambdaSource
+from pyrs.core.calibration_errors import usable_errors
+from pyrs.core.calibration_parameters import SHIFT_PARAMETERS
+from pyrs.core.calibration_status import exit_code
 from pyrs.utilities import checkdatatypes
 from pyrs.utilities.convertdatatypes import to_float, to_int
 
@@ -44,7 +52,7 @@ class HidraSetup:
         self._geometry_shift_error = None
         self._wave_length_error = None
         self._calibration_status = None
-        self._calibration_source = "none"
+        self._calibration_source = CalibrationSource.NONE
         self._calibration_file = None
         self._calibration_file_sha256 = None
         self._calibration_created = None
@@ -131,8 +139,8 @@ class HidraSetup:
         return self._calibration_status
 
     @property
-    def calibration_source(self):
-        """Where the applied calibration came from: ``"file"``, ``"workspace"`` or ``"none"``."""
+    def calibration_source(self) -> CalibrationSource:
+        """Where the applied calibration came from (#1141)."""
         return self._calibration_source
 
     @property
@@ -173,7 +181,9 @@ class HidraSetup:
             if the file cannot be read as a calibration (as read_calibration_file)
         ValueError
             if it is neither a .json nor a .nxs file, a NeXus file would be applied differently, or a JSON file
-            gives no wavelength (``Lambda``, #1098: reduction must not apply 0)
+            gives no wavelength (``Lambda``, #1098: reduction must not apply 0), or its status is not a whole number from
+            -1 to 4, or an error is a negative other than -1 or -2 (each naming the file). A NaN or infinite error is
+            taken as -2 (unknown), with a warning.
         OSError
             if a .nxs file is not HDF5 (as a malformed .json raises its JSON error)
         """
@@ -182,13 +192,18 @@ class HidraSetup:
         shift, shift_error, wave_length, wave_length_error, status = calibration_file_io.read_calibration_file(
             calibration_file
         )
+        try:
+            calibration_status = exit_code(status)
+        except (TypeError, ValueError, OverflowError) as unusable:
+            raise ValueError(f"{calibration_file}: {unusable}") from None
+        shift_error, wave_length_error = _usable_errors(shift_error, wave_length_error, where=str(calibration_file))
         self._geometry_shift, self._geometry_shift_error = shift, shift_error
         self._calibrated_wave_length, self._wave_length_error = float(wave_length), float(wave_length_error)
-        self._calibration_status = int(status)
-        self._calibration_source = "file"
+        self._calibration_status = calibration_status
+        self._calibration_source = CalibrationSource.FILE
         self._calibration_file = str(calibration_file)
         self._calibration_file_sha256 = _file_sha256(calibration_file)
-        self._lambda_source = "calibration file"
+        self._lambda_source = LambdaSource.FILE
         # the record of where it came from must not stop a reduction
         try:
             self._calibration_provenance = calibration_file_io.read_calibration_provenance(calibration_file)
@@ -217,13 +232,16 @@ class HidraSetup:
 
     def use_workspace_calibration(self, workspace, sub_runs=None):
         """Take the detector shift already in ``workspace`` (e.g. read from an NXstress file). Its errors,
-        status and provenance are unknown; the wavelength is taken only if the workspace marks it
-        calibrated and every sub-run has the same value (never the nominal monochromator value).
+        status and provenance are unknown. The wavelength is the workspace's calibrated one; without one,
+        none is taken (never the nominal monochromator value).
+
+        Raises:
+            ValueError: If the workspace's calibrated wavelength is not one finite value for every sub-run.
         """
         self._geometry_shift = workspace.get_detector_shift()
         self._geometry_shift_error = None
         self._calibration_status = None
-        self._calibration_source = "workspace"
+        self._calibration_source = CalibrationSource.WORKSPACE
         self._calibrated_wave_length, self._lambda_source = _calibrated_wavelength(workspace, sub_runs)
         self._wave_length_error = None
         self._take_geometry(self._geometry_setup, "run")
@@ -254,13 +272,13 @@ class HidraSetup:
     def calibration_record(self):
         """Everything about the applied calibration, for the project file (HidraProjectFile)."""
         record = {
-            "source": self._calibration_source,
+            "source": self._calibration_source.value,
             "calibration": self.calibration_dict(),
             "calibration_file": self._calibration_file,
             "calibration_file_sha256": self._calibration_file_sha256,
             "created": self._calibration_created,
             "created_source": self._calibration_created_source,
-            "lambda_source": self._lambda_source,
+            "lambda_source": None if self._lambda_source is None else self._lambda_source.value,
             "provenance": self._calibration_provenance,
             "error": self._calibration_note,
             "geometry_source": self._geometry_source,
@@ -272,47 +290,72 @@ class HidraSetup:
             record["run_geometry"] = calibration_file_io.geometry_to_dict(self._geometry_setup)
         return {key: value for key, value in record.items() if value is not None}
 
-    def set_calibration_record(self, record):
-        """Restore the applied calibration from a :meth:`calibration_record` (e.g. read from a project file)."""
+    def set_calibration_record(self, record: Dict[str, Any], *, where: str) -> None:
+        """Restore the applied calibration from a :meth:`calibration_record` (e.g. read from a project file).
+
+        Args:
+            record: The record.
+            where: The file it was read from, for the error message.
+
+        Raises:
+            ValueError: If its source is missing or is not a :class:`CalibrationSource` (e.g. ``"unknown"``): a
+                calibration that cannot be stated is rejected, never read as none (#1141). Also if a ``file``
+                source holds no calibration with a ``Status``, or a ``workspace`` source no shift; if its wavelength
+                source is not a :class:`LambdaSource`; or if a value cannot be read as a number. Nothing is changed
+                when it raises (#1163 review).
+        """
         from pyrs.utilities import calibration_file_io
 
+        source = CalibrationSource.from_stored(record.get("source"), where=where)
         calibration = record.get("calibration")
-        self._calibration_source = record.get("source", "none")
+        if source is CalibrationSource.FILE and not (isinstance(calibration, dict) and "Status" in calibration):
+            raise ValueError(f"{where}: calibration record with source 'file' holds no calibration with a Status")
+        if source is CalibrationSource.WORKSPACE:
+            if not isinstance(calibration, dict):
+                raise ValueError(f"{where}: calibration record with source 'workspace' holds no detector shift")
+            missing = [key for key in SHIFT_PARAMETERS if key not in calibration]
+            if missing:
+                raise ValueError(f"{where}: workspace calibration record lacks {', '.join(missing)}")
+        # source "none" has no wavelength source: its wavelength is the monochromator's nominal one
+        lambda_source = (
+            None
+            if source is CalibrationSource.NONE
+            else LambdaSource.from_stored(record.get("lambda_source"), where=where)
+        )
+        # everything is read before anything is assigned, so a refused record changes nothing (#1163 review)
+        shift = shift_error = wave_length = wave_length_error = status = None
+        geometry = None
+        try:
+            if calibration is not None:
+                stored_geometry = calibration.get("geometry")
+                geometry = None if stored_geometry is None else calibration_file_io.geometry_from_dict(stored_geometry)
+                if "Status" in calibration:
+                    shift, shift_error, wave_length, wave_length_error, status = (
+                        calibration_file_io.calibration_from_dict(calibration, where)
+                    )
+                    shift_error, wave_length_error = _usable_errors(shift_error, wave_length_error, where=where)
+                    wave_length, status = float(wave_length), exit_code(status)
+                else:  # a workspace shift: values only
+                    shift = DENEXDetectorShift(*(float(calibration[key]) for key in SHIFT_PARAMETERS))
+                    stored_wavelength = calibration.get("Lambda")
+                    if stored_wavelength is not None and not math.isnan(float(stored_wavelength)):
+                        wave_length = float(stored_wavelength)
+        except (RuntimeError, KeyError, TypeError, ValueError, OverflowError, AttributeError) as unusable:
+            raise ValueError(f"{where}: recorded calibration cannot be read: {unusable!r}") from None
+        self._calibration_source = source
         self._calibration_file = record.get("calibration_file")
         self._calibration_file_sha256 = record.get("calibration_file_sha256")
         self._calibration_created = record.get("created")
         self._calibration_created_source = record.get("created_source")
-        self._lambda_source = record.get("lambda_source")
+        self._lambda_source = lambda_source
         self._calibration_provenance = record.get("provenance")
         self._calibration_note = record.get("error")
         self._geometry_source = record.get("geometry_source")
         self._geometry_note = record.get("geometry_note")
-        geometry = (calibration or {}).get("geometry")
-        self._calibration_geometry = None if geometry is None else calibration_file_io.geometry_from_dict(geometry)
-        if calibration is None:
-            self._geometry_shift = self._geometry_shift_error = None
-            self._calibrated_wave_length = self._wave_length_error = self._calibration_status = None
-            return
-        if "Status" in calibration:
-            shift, shift_error, wave_length, wave_length_error, status = calibration_file_io.calibration_from_dict(
-                calibration, self._calibration_file or ""
-            )
-            self._geometry_shift, self._geometry_shift_error = shift, shift_error
-            self._calibrated_wave_length, self._wave_length_error = float(wave_length), float(wave_length_error)
-            self._calibration_status = int(status)
-        else:  # a workspace shift: values only
-            self._geometry_shift = DENEXDetectorShift(
-                calibration["Shift_x"],
-                calibration["Shift_y"],
-                calibration["Shift_z"],
-                calibration["Rot_x"],
-                calibration["Rot_y"],
-                calibration["Rot_z"],
-                calibration["TTH_0"],
-            )
-            self._geometry_shift_error = self._wave_length_error = self._calibration_status = None
-            wave_length = calibration.get("Lambda")
-            self._calibrated_wave_length = None if wave_length is None or math.isnan(wave_length) else wave_length
+        self._calibration_geometry = geometry
+        self._geometry_shift, self._geometry_shift_error = shift, shift_error
+        self._calibrated_wave_length, self._wave_length_error = wave_length, wave_length_error
+        self._calibration_status = status
 
 
 def _file_sha256(path):
@@ -327,16 +370,54 @@ def _file_sha256(path):
         return None
 
 
+def _usable_errors(shift_error, wavelength_error, *, where: str):
+    """A calibration's errors as reduction records them (:func:`usable_errors`), with a console warning naming the file
+    and the parameters whose error became -2 (unknown).
+
+    Args:
+        shift_error: The errors of the 7 calibration values (DENEXDetectorShift).
+        wavelength_error: The wavelength's error.
+        where: The calibration file, for the messages.
+
+    Returns:
+        (shift_error, wavelength_error), with every non-finite error replaced by -2.
+
+    Raises:
+        ValueError: If an error is a negative other than -1 (not refined) or -2 (unknown), naming the file.
+    """
+    errors = dict(shift_error.convert_to_dict(), Lambda=float(wavelength_error))
+    errors, undetermined = usable_errors(errors, where=where)
+    if undetermined:
+        Logger("HidraSetup").warning(
+            f"{where}: the errors of {', '.join(undetermined)} are not finite; recorded as -2 (unknown)"
+        )
+    wavelength_error = errors.pop("Lambda")
+    return DENEXDetectorShift(*(errors[name] for name in SHIFT_PARAMETERS)), wavelength_error
+
+
 def _calibrated_wavelength(workspace, sub_runs=None):
-    """The workspace's calibrated wavelength if every sub-run has the same one, and where it came from."""
+    """The workspace's calibrated wavelength, and where it came from; None when the workspace has none.
+
+    Raises:
+        ValueError: If the workspace has calibrated wavelengths that cannot be stated as one value: they differ
+            between the sub-runs, are not finite, or cannot be read (#1163 review). Recording the nominal
+            wavelength for them would state a wavelength the data were not processed with.
+    """
     sub_runs = list(sub_runs) if sub_runs is not None else list(workspace.get_sub_runs())
     try:
         values = {float(workspace.get_wavelength(True, True, sub_run=int(s))) for s in sub_runs}
-    except (KeyError, RuntimeError, TypeError, ValueError):
-        return None, "workspace has no calibrated wavelength: not recorded"
-    if len(values) != 1:
-        return None, "workspace calibrated wavelength differs between sub-runs: not recorded"
-    return values.pop(), "workspace calibrated wavelength"
+    except RuntimeError:  # get_wavelength: the workspace has no calibrated wavelength
+        return None, LambdaSource.NOT_CALIBRATED
+    except (KeyError, TypeError, ValueError) as unreadable:
+        raise ValueError(
+            f"the calibrated wavelength of the workspace's sub-runs {sub_runs} cannot be read: {unreadable!r}"
+        ) from None
+    if len(values) != 1 or not all(math.isfinite(value) for value in values):
+        raise ValueError(
+            f"the workspace's calibrated wavelength is not one finite value for sub-runs {sub_runs}: "
+            f"{sorted(values)}; its calibration cannot be stated"
+        )
+    return values.pop(), LambdaSource.WORKSPACE
 
 
 class DENEXDetectorGeometry:

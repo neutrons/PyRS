@@ -1,26 +1,44 @@
-from enum import Enum
+from enum import StrEnum
+from typing import Tuple
 
 __all__ = ["MonoSetting"]
 
 
-class MonoSetting(Enum):
-    """Hold the default values for the nominal wavelengths of the monochromator"""
+class MonoSetting(StrEnum):
+    """The monochromator settings. Each member's value is the name files store and the calibration hash includes, so
+    it never changes.
 
-    Si333 = 1.452
-    Si511 = 1.452  # same as Si333
-    Si422 = 1.540
-    Si331 = 1.731
-    Si400 = 1.886
-    Si311 = 2.275
-    Si220 = 2.667
+    Every setting is its own member, also where two share a nominal wavelength (Si333 and Si511): they are
+    different monochromators.
 
-    def __str__(self):
-        """The label of the peak"""
-        return self.name
+    Example:
+        >>> MonoSetting.getFromRotation(0.0)
+        <MonoSetting.Si511: 'Si511'>
+        >>> float(MonoSetting.Si511)
+        1.452
+    """
 
-    def __float__(self):
+    Si333 = "Si333"
+    Si511 = "Si511"
+    Si422 = "Si422"
+    Si331 = "Si331"
+    Si400 = "Si400"
+    Si311 = "Si311"
+    Si220 = "Si220"
+
+    def __float__(self) -> float:
         """The nominal wavelength"""
-        return self._value_
+        return self.wavelength
+
+    @property
+    def wavelength(self) -> float:
+        """The nominal wavelength (angstrom)."""
+        return _NOMINAL_WAVELENGTH[self]
+
+    @property
+    def mrot_range(self) -> Tuple[float, float]:
+        """The (low, high) ``mrot`` range that selects the setting (degrees), both bounds excluded."""
+        return _MROT_RANGE[self]
 
     @staticmethod
     def getFromIndex(index):
@@ -40,22 +58,40 @@ class MonoSetting(Enum):
         return settings[index]
 
     @staticmethod
-    def getFromRotation(mrot):
-        """The ``mrot`` (monochromator rotation) log in the NeXus file can be converted into a specific wavelength"""
-        mrot = mrot
-        if -41.0 < mrot < -38.0:
-            return MonoSetting.Si333
-        elif -4.0 < mrot < 1.0:
-            return MonoSetting.Si511
-        elif -25.0 < mrot < -14.0:
-            return MonoSetting.Si422
-        elif -175.0 < mrot < -166.0:
-            return MonoSetting.Si331
-        elif 12.0 < mrot < 18.0:
-            return MonoSetting.Si400
-        elif -13.5 < mrot < -6.0:
-            return MonoSetting.Si311
-        elif -200.0 < mrot < -177.0:
-            return MonoSetting.Si220
-        else:
-            raise ValueError("Unable to determine monosetting from the monochromator rotation angle {}".format(mrot))
+    def getFromRotation(mrot) -> "MonoSetting":
+        """The monochromator setting whose ``mrot`` range holds `mrot`.
+
+        Args:
+            mrot: The monochromator rotation (degrees), as the NeXus file's ``mrot`` log holds it.
+
+        Returns:
+            The setting.
+
+        Raises:
+            ValueError: If `mrot` is in no setting's range.
+        """
+        for setting in MonoSetting:
+            low, high = setting.mrot_range
+            if low < mrot < high:
+                return setting
+        raise ValueError(f"Unable to determine monosetting from the monochromator rotation angle {mrot}")
+
+
+_NOMINAL_WAVELENGTH = {  # angstrom
+    MonoSetting.Si333: 1.452,
+    MonoSetting.Si511: 1.452,
+    MonoSetting.Si422: 1.540,
+    MonoSetting.Si331: 1.731,
+    MonoSetting.Si400: 1.886,
+    MonoSetting.Si311: 2.275,
+    MonoSetting.Si220: 2.667,
+}
+_MROT_RANGE = {  # degrees
+    MonoSetting.Si333: (-41.0, -38.0),
+    MonoSetting.Si511: (-4.0, 1.0),
+    MonoSetting.Si422: (-25.0, -14.0),
+    MonoSetting.Si331: (-175.0, -166.0),
+    MonoSetting.Si400: (12.0, 18.0),
+    MonoSetting.Si311: (-13.5, -6.0),
+    MonoSetting.Si220: (-200.0, -177.0),
+}

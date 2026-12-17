@@ -13,9 +13,12 @@ live in `tests/ui/test_peak_fitting_model.py`.
 
 from pathlib import Path
 from typing import Callable
+from unittest.mock import MagicMock
 
+import numpy as np
 import pytest
 
+from pyrs.core.monosetting import MonoSetting
 from pyrs.core.pyrscore import PyRsCore
 from pyrs.core.workspaces import HidraWorkspace
 from pyrs.interface.peak_fitting.peak_fitting_model import PeakFittingModel
@@ -154,7 +157,7 @@ class TestPeakFittingModelSuffixRouting:
         tmp_path: Path,
     ) -> None:
         ws = minimal_HidraWorkspace(sub_runs=[1, 2, 3], with_instrument=True, with_masks=True)
-        project_path = write_minimal_h5_project(ws, filename="source.h5")
+        project_path = write_minimal_h5_project(ws, filename="source.h5", with_calibration=True)
 
         peak_model.load_hidra_project([str(project_path)])
         assert peak_model._curr_file_name == str(project_path)
@@ -180,7 +183,7 @@ class TestPeakFittingModelSuffixRouting:
         indexed character-by-character, loading "/" as the project file)."""
         # Arrange
         ws = minimal_HidraWorkspace(sub_runs=[1, 2, 3], with_instrument=True, with_masks=True)
-        project_path = str(write_minimal_h5_project(ws, filename="source.h5"))
+        project_path = str(write_minimal_h5_project(ws, filename="source.h5", with_calibration=True))
 
         # Act
         loaded = peak_model.load_hidra_project(project_path)
@@ -199,7 +202,7 @@ class TestPeakFittingModelSuffixRouting:
         """An empty name updates the loaded file, as documented; it used to try to copy the file to ""."""
         # Arrange
         ws = minimal_HidraWorkspace(sub_runs=[1, 2, 3], with_instrument=True, with_masks=True)
-        project_path = write_minimal_h5_project(ws, filename="source.h5")
+        project_path = write_minimal_h5_project(ws, filename="source.h5", with_calibration=True)
         peak_model.load_hidra_project([str(project_path)])
         peak = minimal_PeakCollection(N_subrun=len(ws.get_sub_runs()))
         peak_model.fit_result = FitResult(peakcollections=[peak], fitted=None, difference=None)
@@ -213,3 +216,46 @@ class TestPeakFittingModelSuffixRouting:
             assert project.read_peak_tags() == [peak.peak_tag]
         finally:
             project.close()
+
+    def test_save_without_calibration_record_raises(
+        self,
+        peak_model: PeakFittingModel,
+        write_minimal_h5_project: Callable[..., Path],
+        minimal_HidraWorkspace: Callable[..., HidraWorkspace],
+        minimal_PeakCollection: Callable[..., PeakCollection],
+        tmp_path: Path,
+    ) -> None:
+        """A file carrying no calibration record is not saved into, nor copied (#1141)"""
+        # Arrange
+        ws = minimal_HidraWorkspace(sub_runs=[1, 2, 3], with_instrument=True, with_masks=True)
+        project_path = write_minimal_h5_project(ws, filename="source.h5")
+        peak_model.load_hidra_project([str(project_path)])
+        peak = minimal_PeakCollection(N_subrun=len(ws.get_sub_runs()))
+        peak_model.fit_result = FitResult(peakcollections=[peak], fitted=None, difference=None)
+        out_path = tmp_path / "saved.h5"
+
+        # Act / Assert
+        with pytest.raises(RuntimeError, match="has no applied calibration"):
+            peak_model.save_fit_result(str(out_path))
+        assert not out_path.exists()
+
+
+@pytest.mark.parametrize("mrot, name", [(0.0, "Si511"), (-20.0, "Si422")], ids=["Si511", "Si422"])
+def test_export_csv_header_names_the_monochromator(tmp_path, mrot, name):
+    """The CSV header holds the nominal wavelength as a number and the setting's own name (#1163 review: a
+    MonoSetting's value is no longer its wavelength, and Si511 is no longer named Si333)"""
+    # Arrange
+    workspace = HidraWorkspace("ws")
+    workspace.set_sample_log("mrot", np.array([1]), np.array([mrot]))
+    peak_fit_model = PeakFittingModel(peak_fit_core=MagicMock())
+    peak_fit_model.hidra_workspace = workspace
+    peak_fit_model.fit_result = MagicMock(peakcollections=[])
+    csv_file = tmp_path / "summary.csv"
+
+    # Act
+    peak_fit_model.export_csv(str(csv_file))
+
+    # Assert
+    header = csv_file.read_text().splitlines()
+    assert f"# Monochromator Setting = {name}" in header
+    assert f"# Monochromator wavelength = {float(MonoSetting[name])}" in header
