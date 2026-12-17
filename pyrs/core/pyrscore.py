@@ -3,7 +3,7 @@ from pyrs.utilities import checkdatatypes
 from pyrs.core import instrument_geometry
 from pyrs.utilities import calibration_file_io
 from pyrs.utilities import file_util
-from pyrs.projectfile import HidraProjectFile, HidraProjectFileMode  # type: ignore
+from pyrs.projectfile import save_project_file  # type: ignore
 from pyrs.core import reduction_manager
 from pyrs.core import polefigurecalculator
 from pyrs.core.workspaces import HidraWorkspace
@@ -250,22 +250,13 @@ class PyRsCore:
         else:
             optimizer = self._peak_fitting_dict[project_name]
 
-        # Determine the file IO mode
-        if os.path.exists(hidra_file_name) and overwrite is False:
-            # file exists and user does not want overwrite: READWRITE mode
-            file_mode = HidraProjectFileMode.READWRITE
-        else:
-            # starting as a new file
-            file_mode = HidraProjectFileMode.OVERWRITE
-
-        # Create HiDRA project file
-        hidra_project_file = HidraProjectFile(hidra_file_name, file_mode)
-        # Export peaks
-        optimizer.export_to_hydra_project(hidra_project_file, peak_tag)
-        # Close
-        hidra_project_file.close()
-
-        return
+        # an existing file is added to if the user does not want it overwritten; else a new file
+        update_from = hidra_file_name if os.path.exists(hidra_file_name) and overwrite is False else None
+        save_project_file(
+            hidra_file_name,
+            lambda project: optimizer.export_to_hydra_project(project, peak_tag),
+            update_from=update_from,
+        )
 
     @staticmethod
     def save_pole_figure(data_key, detectors, file_name, file_type):

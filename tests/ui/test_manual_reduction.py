@@ -1,9 +1,11 @@
 from qtpy import QtCore
+import json
 import os
 import pytest
 import matplotlib
 
 matplotlib.use("Agg")
+from pyrs.interface.manual_reduction import manual_reduction_viewer as viewer_module  # noqa E402
 from pyrs.interface.manual_reduction import manualreductionwindow  # noqa E402
 
 pytestmark = [pytest.mark.gui, pytest.mark.integration]
@@ -176,6 +178,7 @@ def test_browse_offers_json_and_nexus_calibrations(tmp_path, manual_reduction_wi
     window.ui.lineEdit_runNumber.setText(str(run_file))
     reduced = []
     monkeypatch.setattr(window._ctrl, "reduce", lambda *args, **kwargs: reduced.append(kwargs) or [])
+    monkeypatch.setattr(window._ctrl, "undetermined_calibration_errors", lambda name: [])  # the file is only a name
 
     # Act
     window.browse_calibration_file()
@@ -193,8 +196,6 @@ def test_browse_offers_json_and_nexus_calibrations(tmp_path, manual_reduction_wi
 def test_unusable_calibration_is_reported(tmp_path, manual_reduction_window, monkeypatch):
     """A calibration file reduction refuses (here: no wavelength, #1098) is shown in a pop-up, not raised out of the
     window"""
-    from pyrs.interface.manual_reduction import manual_reduction_viewer as viewer_module
-
     # Arrange
     window, _ = manual_reduction_window
     run_file = tmp_path / "HB2B_1017.nxs.h5"
@@ -205,6 +206,7 @@ def test_unusable_calibration_is_reported(tmp_path, manual_reduction_window, mon
     def refuse(*args, **kwargs):
         raise ValueError("calibration HB2B_CAL.json gives no wavelength (Lambda); it cannot be applied")
 
+    monkeypatch.setattr(window._ctrl, "undetermined_calibration_errors", lambda name: [])
     monkeypatch.setattr(window._ctrl, "reduce", refuse)
     monkeypatch.setattr(viewer_module, "pop_message", lambda parent, title, detail, **kwargs: messages.append(detail))
 
@@ -214,3 +216,32 @@ def test_unusable_calibration_is_reported(tmp_path, manual_reduction_window, mon
     # Assert
     assert len(messages) == 1
     assert "no wavelength" in messages[0]
+
+
+@pytest.mark.parametrize("accepted", [True, False])
+def test_undetermined_errors_are_asked_about(tmp_path, manual_reduction_window, monkeypatch, accepted):
+    """A calibration file with a NaN error is applied only once the user accepts recording it as unknown: asked once,
+    naming the parameter, before anything is reduced (#1163 review, ekapadi R1)"""
+    # Arrange
+    window, _ = manual_reduction_window
+    calibration = tmp_path / "HB2B_CAL.json"
+    with open("tests/data/calibration_tests/HB2B_3510_ring_reference.json") as reference:
+        values = json.load(reference)
+    calibration.write_text(json.dumps(dict(values, error_Rot_y=float("nan"))))
+    window.ui.lineEdit_calibrationFile.setText(str(calibration))
+    monkeypatch.setattr(window, "_build_reduction_jobs", lambda: [("1", "1.nxs.h5"), ("2", "2.nxs.h5")])
+    reduced, asked = [], []
+    monkeypatch.setattr(window._ctrl, "reduce", lambda *args, **kwargs: reduced.append(kwargs) or [])
+
+    def answer(parent, title, text, *buttons):
+        asked.append(text)
+        return viewer_module.QMessageBox.Yes if accepted else viewer_module.QMessageBox.No
+
+    monkeypatch.setattr(viewer_module.QMessageBox, "question", answer)
+
+    # Act
+    window.split_convert_save_nexus()
+
+    # Assert
+    assert len(asked) == 1 and "for: Rot_y." in asked[0]
+    assert len(reduced) == int(accepted)

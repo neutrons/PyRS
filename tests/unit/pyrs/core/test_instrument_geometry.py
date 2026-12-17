@@ -161,8 +161,8 @@ def test_set_calibration_record_fractional_status_raises():
     """A project file's calibration record whose status is 1.7 is refused, naming the file (#1163 code review)"""
     # Arrange
     instrument = HidraSetup(DENEXDetectorGeometry(1024, 1024, 0.3 / 1024, 0.3 / 1024, 0.985, False))
-    record = {"source": "file", "calibration": _calibration_with_status(1.7)}
+    record = {"source": "file", "lambda_source": "file", "calibration": _calibration_with_status(1.7)}
 
     # Act / Assert
-    with pytest.raises(ValueError, match="run.h5: calibration status must be a whole number, got 1.7"):
+    with pytest.raises(ValueError, match="run.h5: .*calibration status must be a whole number, got 1.7"):
         instrument.set_calibration_record(record, where="run.h5")

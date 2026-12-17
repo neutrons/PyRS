@@ -17,7 +17,6 @@ unify them without also rewriting the peak-fitting data path.
 import os
 import traceback
 from pathlib import Path
-from shutil import copyfile
 from typing import List, Union
 
 from qtpy.QtCore import QObject, Signal  # type:ignore
@@ -28,7 +27,7 @@ from pyrs.core.workspaces import HidraWorkspace
 from pyrs.peaks import FitEngineFactory as PeakFitEngineFactory  # type: ignore
 from pyrs.peaks.peak_fit_engine import FitResult
 from pyrs.peaks.peak_ranges import PeakRange, PeakRangeFileError, read_peak_range_json, write_peak_range_json
-from pyrs.projectfile import HidraProjectFile, HidraProjectFileMode  # type: ignore
+from pyrs.projectfile import HidraProjectFile, save_project_file  # type: ignore
 from pyrs.utilities.NXstress.NXstress import NXstress
 from pyrs.interface.nxstress_load import read_single_workspace
 from pyrs.interface.gui_helper import dotted, is_nxstress_path
@@ -226,10 +225,9 @@ class PeakFittingModel(QObject):
     def save_fit_result(self, out_file_name: Union[str, List[str]] = "") -> None:
         """Write the current fit result to an HDF5 project file.
 
-        If ``out_file_name`` differs from the currently loaded file, the loaded
-        file is first copied to ``out_file_name`` and the peak parameters are
-        written to the copy; otherwise (including an empty ``out_file_name``) the
-        loaded file is updated in place. A ``.nxs`` destination is written fresh
+        The file is the loaded file's content with the peak parameters written
+        into it. It replaces ``out_file_name``, or the loaded file itself for an
+        empty name, only once complete: a failed save leaves both as they were. A ``.nxs`` destination is written fresh
         as NXstress.
 
         Args:
@@ -267,18 +265,12 @@ class PeakFittingModel(QObject):
         # (#1141); the NXstress save above does not check yet: #1132 writes and checks the calibration there
         self.hidra_workspace.get_applied_calibration()
 
-        # An empty name means "update the loaded file in place", as documented.
-        if out_file_name and self._curr_file_name != out_file_name:
-            copyfile(self._curr_file_name, out_file_name)
-            current_project_file = out_file_name
-        else:
-            current_project_file = self._curr_file_name
+        def write(project: HidraProjectFile) -> None:
+            for peak in fit_result.peakcollections:
+                project.write_peak_parameters(peak)
 
-        project_h5_file = HidraProjectFile(current_project_file, mode=HidraProjectFileMode.READWRITE)
-        for peak in fit_result.peakcollections:
-            project_h5_file.write_peak_parameters(peak)
-        project_h5_file.save(False)
-        project_h5_file.close()
+        # an empty name means "update the loaded file", as documented
+        save_project_file(out_file_name or self._curr_file_name, write, update_from=self._curr_file_name)
 
     def export_csv(self, csv_file_name):
         """Write the fit result and sample logs to a CSV summary file.

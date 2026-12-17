@@ -6,6 +6,7 @@ import h5py
 import pytest
 
 from pyrs.core.calibration import UNKNOWN_ERROR, AppliedCalibration, CalibrationSource, nominal_calibration
+from pyrs.core.calibration_source import LambdaSource
 from pyrs.core.instrument_geometry import DENEXDetectorGeometry, DENEXDetectorShift, HidraSetup
 from pyrs.core.monosetting import MonoSetting
 from pyrs.dataobjects.constants import HidraConstants
@@ -111,7 +112,7 @@ def test_workspace_calibration_has_no_invented_errors(tmp_path):
     # Assert - the shift that was applied; errors, status and the nominal wavelength are not made up
     assert record["source"] == "workspace" and record["calibration"]["Shift_x"] == 0.001
     assert record["calibration"]["Lambda"] is None and "error_Shift_x" not in record["calibration"]
-    assert record["lambda_source"] == "workspace has no calibrated wavelength: not recorded"
+    assert record["lambda_source"] == LambdaSource.NOT_CALIBRATED
 
 
 def test_rereduction_replaces_the_earlier_record(tmp_path, calibrated):
@@ -638,3 +639,30 @@ def test_record_without_its_content_raises(record, match):
     # Act / Assert
     with pytest.raises(ValueError, match=f"run.h5: calibration record with {match}"):
         HidraSetup(GEOMETRY).set_calibration_record(record, where="run.h5")
+
+
+@pytest.mark.parametrize("stored", [None, "calibration file", "fiel"], ids=["missing", "earlier-text", "typo"])
+def test_unknown_lambda_source_raises(calibrated, stored):
+    """A wavelength source that is not a member is refused, naming the file and the value (#1163 review)"""
+    # Arrange
+    record = dict(calibrated.calibration_record(), lambda_source=stored)
+
+    # Act / Assert
+    with pytest.raises(ValueError, match=f"run.h5: wavelength source {stored!r} is not one of"):
+        HidraSetup(GEOMETRY).set_calibration_record(record, where="run.h5")
+
+
+@pytest.mark.parametrize("key, value", [("Status", 1.7), ("Status", 99), ("Lambda", "text"), ("error_Shift_x", None)])
+def test_refused_record_changes_nothing(calibrated, key, value):
+    """A record holding a value that cannot be read is refused naming the file, and leaves the instrument as it
+    was: never half-updated (#1163 review)"""
+    # Arrange
+    record = calibrated.calibration_record()
+    damaged = dict(record, calibration=dict(record["calibration"], **{key: value}), calibration_file="other.json")
+
+    # Act
+    with pytest.raises(ValueError, match="run.h5: recorded calibration cannot be read"):
+        calibrated.set_calibration_record(damaged, where="run.h5")
+
+    # Assert
+    assert calibrated.calibration_record() == record

@@ -3,10 +3,12 @@ from os import remove
 import pandas as pd
 from pandas.testing import assert_frame_equal
 
+from pyrs.core.workspaces import HidraWorkspace
 from pyrs.dataobjects.fields import StressField
 from pyrs.dataobjects.fields import StrainField
 from pyrs.core.stress_facade import StressFacade
 from pyrs.core.summary_generator_stress import SummaryGeneratorStress
+from pyrs.projectfile import HidraProjectFile, HidraProjectFileMode  # type: ignore
 from tests.util.project_file_helpers import write_strain_project
 
 
@@ -46,11 +48,16 @@ def test_write_csv_incorrect_filename(tmp_path, test_data_dir: str):
     assert "File name must end with extension " in str(exception_info.value)
 
 
-# the gold CSVs were made from the historic HB2B_1320.h5, which records no calibration: stress/strain analysis refuses
-# it (#1141) until run 1320 is re-reduced and the gold files regenerated (#1148)
-WAITS_FOR_RUN_1320 = pytest.mark.xfail(
-    raises=RuntimeError, strict=True, reason="HB2B_1320.h5 records no calibration; re-reduced in #1148"
-)
+def _historic_strain(test_data_dir: str, run: int) -> StrainField:
+    """The strain of a historic project file's own fitted peaks, built in memory: the file records no calibration, so
+    loading it for stress/strain analysis is refused (#1141), and stamping a record onto it would be untrue. The gold
+    CSVs were made from these peaks, so they check the strain and stress numbers (#1163 review, ekapadi R6)."""
+    path = f"{test_data_dir}/HB2B_{run}.h5"
+    workspace = HidraWorkspace(f"HB2B_{run}")
+    with HidraProjectFile(path, HidraProjectFileMode.READONLY) as project:
+        workspace.load_hidra_project(project, load_raw_counts=False, load_reduced_diffraction=False)
+        peaks = project.read_peak_parameters("peak0")
+    return StrainField(filename=path, peak_collection=peaks, point_list=workspace.get_pointlist())
 
 
 EXPECTED_FILE_SUMMARY_CSV_1320 = "tests/data/HB2B_StressStrain_peak0_Summary_expected_1320.csv"
@@ -62,11 +69,10 @@ EXPECTED_FILE_SUMMARY_CSV_1320 = "tests/data/HB2B_StressStrain_peak0_Summary_exp
     ids=["HB2B_1320_SUMMARY_CSV"],
 )
 @pytest.mark.integration
-@WAITS_FOR_RUN_1320
-def test_write_summary_csv(test_data_dir: str, project_tags: str, expected_file: str):
-    sample11 = StrainField(test_data_dir + "/HB2B_{}.h5".format(project_tags[0]))
-    sample22 = StrainField(test_data_dir + "/HB2B_{}.h5".format(project_tags[1]))
-    sample33 = StrainField(test_data_dir + "/HB2B_{}.h5".format(project_tags[2]))
+def test_write_summary_csv(test_data_dir: str, project_tags: list[int], expected_file: str):
+    sample11 = _historic_strain(test_data_dir, project_tags[0])
+    sample22 = _historic_strain(test_data_dir, project_tags[1])
+    sample33 = _historic_strain(test_data_dir, project_tags[2])
 
     stress = StressField(sample11, sample22, sample33, 200, 0.3)
     stress_facade = StressFacade(stress)
@@ -92,10 +98,9 @@ EXPECTED_FILE_SUMMARY_CSV_1320_33Calculated = (
     ids=["HB2B_1320_SUMMARY_CSV_33INPLAINSTRAIN"],
 )
 @pytest.mark.integration
-@WAITS_FOR_RUN_1320
-def test_write_summary_33calculated_csv(test_data_dir: str, project_tags: str, expected_file: str):
-    sample11 = StrainField(test_data_dir + "/HB2B_" + str(project_tags[0]) + ".h5")
-    sample22 = StrainField(test_data_dir + "/HB2B_" + str(project_tags[1]) + ".h5")
+def test_write_summary_33calculated_csv(test_data_dir: str, project_tags: list[int], expected_file: str):
+    sample11 = _historic_strain(test_data_dir, project_tags[0])
+    sample22 = _historic_strain(test_data_dir, project_tags[1])
 
     stress = StressField(sample11, sample22, None, 200, 0.3, stress_type="in-plane-strain")  # type: ignore
 
@@ -120,10 +125,9 @@ EXPECTED_FILE_SUMMARY_CSV_1320_33Calculated = (
     ids=["HB2B_1320_SUMMARY_CSV_33INPLAINSTRESS"],
 )
 @pytest.mark.integration
-@WAITS_FOR_RUN_1320
-def test_write_summary_33inplanestress_csv(test_data_dir: str, project_tags: str, expected_file: str):
-    sample11 = StrainField(test_data_dir + "/HB2B_" + str(project_tags[0]) + ".h5")
-    sample22 = StrainField(test_data_dir + "/HB2B_" + str(project_tags[1]) + ".h5")
+def test_write_summary_33inplanestress_csv(test_data_dir: str, project_tags: list[int], expected_file: str):
+    sample11 = _historic_strain(test_data_dir, project_tags[0])
+    sample22 = _historic_strain(test_data_dir, project_tags[1])
 
     stress = StressField(sample11, sample22, None, 200, 0.3, stress_type="in-plane-stress")  # type: ignore
 
@@ -160,11 +164,10 @@ EXPECTED_FILE_FULL_CSV_1320 = "tests/data/HB2B_StressStrain_peak0_Full_expected_
     "project_tags, expected_file", [([1320, 1320, 1320], EXPECTED_FILE_FULL_CSV_1320)], ids=["HB2B_1320_FULL_CSV"]
 )
 @pytest.mark.integration
-@WAITS_FOR_RUN_1320
-def test_write_full_csv(test_data_dir: str, project_tags: str, expected_file: str):
-    sample11 = StrainField(test_data_dir + "/HB2B_{}.h5".format(project_tags[0]))
-    sample22 = StrainField(test_data_dir + "/HB2B_{}.h5".format(project_tags[1]))
-    sample33 = StrainField(test_data_dir + "/HB2B_{}.h5".format(project_tags[2]))
+def test_write_full_csv(test_data_dir: str, project_tags: list[int], expected_file: str):
+    sample11 = _historic_strain(test_data_dir, project_tags[0])
+    sample22 = _historic_strain(test_data_dir, project_tags[1])
+    sample33 = _historic_strain(test_data_dir, project_tags[2])
 
     stress = StressField(sample11, sample22, sample33, 200, 0.3)
     stress_facade = StressFacade(stress)
@@ -188,10 +191,9 @@ EXPECTED_FILE_FULL_CSV_1320_33Calculated = "tests/data/HB2B_StressStrain_peak0_F
     ids=["HB2B_1320_FULL_CSV_33Calculated"],
 )
 @pytest.mark.integration
-@WAITS_FOR_RUN_1320
-def test_write_full_33calculated_csv(test_data_dir: str, project_tags: str, expected_file: str):
-    sample11 = StrainField(test_data_dir + "/HB2B_" + str(project_tags[0]) + ".h5")
-    sample22 = StrainField(test_data_dir + "/HB2B_" + str(project_tags[1]) + ".h5")
+def test_write_full_33calculated_csv(test_data_dir: str, project_tags: list[int], expected_file: str):
+    sample11 = _historic_strain(test_data_dir, project_tags[0])
+    sample22 = _historic_strain(test_data_dir, project_tags[1])
 
     stress = StressField(sample11, sample22, None, 200, 0.3, stress_type="in-plane-strain")  # type: ignore
 
@@ -214,10 +216,9 @@ EXPECTED_FILE_FULL_CSV_1320_33Calculated = "tests/data/HB2B_StressStrain_peak0_F
     ids=["HB2B_1320_FULL_CSV_33INPLAINSTRESS"],
 )
 @pytest.mark.integration
-@WAITS_FOR_RUN_1320
-def test_write_full_33inplanestress_csv(test_data_dir: str, project_tags: str, expected_file: str):
-    sample11 = StrainField(test_data_dir + "/HB2B_" + str(project_tags[0]) + ".h5")
-    sample22 = StrainField(test_data_dir + "/HB2B_" + str(project_tags[1]) + ".h5")
+def test_write_full_33inplanestress_csv(test_data_dir: str, project_tags: list[int], expected_file: str):
+    sample11 = _historic_strain(test_data_dir, project_tags[0])
+    sample22 = _historic_strain(test_data_dir, project_tags[1])
 
     stress = StressField(sample11, sample22, None, 200, 0.3, stress_type="in-plane-stress")  # type: ignore
 

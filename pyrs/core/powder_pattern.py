@@ -3,10 +3,9 @@ from pyrs.core import mask_util
 from pyrs.core.instrument_geometry import HidraSetup
 from pyrs.core.calibration import AppliedCalibration, reduction_l2, run_monosetting
 from pyrs.core.calibration_source import CalibrationSource
-from pyrs.projectfile import HidraProjectFile, HidraProjectFileMode  # type: ignore
+from pyrs.projectfile import HidraProjectFile, save_project_file  # type: ignore
 from pyrs.utilities import calibration_file_io
 from matplotlib import pyplot as plt
-from mantid.kernel import Logger
 import hashlib
 import numpy as np
 
@@ -227,12 +226,6 @@ class ReductionApp:
             # no vanadium
             van_array = None
 
-        if calibration_file is not None:
-            self._hydra_ws.set_wavelength(instrument.get_wavelength(None), True)
-        elif instrument.calibration_source is CalibrationSource.NONE:
-            # a re-reduction without a calibration file must not keep an earlier file's wavelength (#1163 review)
-            self._hydra_ws.set_nominal_wavelength(applied.wavelength)
-
         self._reduction_manager.reduce_diffraction_data(
             self._session,
             apply_calibrated_geometry=geometry_calibration,
@@ -248,6 +241,14 @@ class ReductionApp:
             eta_min=eta_min,
             eta_max=eta_max,
         )
+
+        # the wavelength and the record change together, only once the reduction succeeded: the reduction itself reads
+        # no wavelength (#1163 review)
+        if calibration_file is not None:
+            self._hydra_ws.set_wavelength(instrument.get_wavelength(None), True)
+        elif instrument.calibration_source is CalibrationSource.NONE:
+            # a re-reduction without a calibration file must not keep an earlier file's wavelength (#1163 review)
+            self._hydra_ws.set_nominal_wavelength(applied.wavelength)
 
         # recorded once the reduction succeeded; None for a 2theta limit or step: computed for each
         # sub-run (the bins are saved with the data)
@@ -282,26 +283,26 @@ class ReductionApp:
             plt.plot(vec_x, vec_y)
         plt.show()
 
-    def save_diffraction_data(
-        self, output_file_name: str, *, append_mode: bool = False, ignore_raw_counts: bool = True
-    ) -> None:
+    def save_diffraction_data(self, output_file_name: str, *, ignore_raw_counts: bool = True) -> None:
         """Save the reduced data to a project file: the result of a reduction, never its input.
 
         Reduction starts from a converted NeXus run (:meth:`load_hidra_workspace`); a project file is not reduced
         again, so there is no save back into the file a reduction read (user decision, #1163 review).
 
+        The file is written beside the target and renamed into place once complete, so a save that fails or is
+        interrupted leaves an existing file unchanged.
+
         Args:
-            output_file_name: The project file to write.
-            append_mode: Add to `output_file_name` if it exists (READWRITE) rather than overwrite it.
-            ignore_raw_counts: Leave the raw detector counts out of a new file.
+            output_file_name: The project file to write; an existing one is replaced, never added to.
+            ignore_raw_counts: Leave the raw detector counts out of the file.
 
         Raises:
-            RuntimeError: If `output_file_name` is empty, or the reduction's calibration cannot be recorded.
+            RuntimeError: If `output_file_name` is empty, the reduction's calibration cannot be recorded, or
+                the workspace's wavelength is not the one number that calibration states.
         """
         if not output_file_name:
             raise RuntimeError(f"save_diffraction_data needs an output project file name, got {output_file_name!r}")
         file_name = output_file_name
-        mode = HidraProjectFileMode.READWRITE if append_mode else HidraProjectFileMode.OVERWRITE
 
         # both calibration records must be writable before the file is opened: a save that cannot record its
         # calibration fails and writes nothing (#1141)
@@ -313,58 +314,32 @@ class ReductionApp:
             )
         HidraProjectFile.check_reduction_provenance(instrument=self._instrument, applied=applied)
         written = self._hydra_ws.get_wavelength(False, False)
-        if isinstance(written, (float, np.floating)) and float(written) != applied.wavelength:
+        if not isinstance(written, (float, np.floating)):
+            raise RuntimeError(
+                f"cannot save {file_name}: the workspace's wavelength must be one number, got {written!r} "
+                f"({type(written).__name__}); reduce it again with one wavelength for every sub-run"
+            )
+        if float(written) != applied.wavelength:
             raise RuntimeError(
                 f"cannot save {file_name}: the workspace's wavelength {float(written)} A differs from the "
                 f"{applied.wavelength} A of the calibration its data were reduced with; reduce it again"
             )
 
-        # Generate project file instance
-        out_file = HidraProjectFile(file_name, mode)
-        save_failed = False
-        try:
-            # If it is a new file, the sample logs and other information shall be exported too
-            if mode == HidraProjectFileMode.OVERWRITE:
-                self._hydra_ws.save_experimental_data(
-                    out_file, sub_runs=self._sub_runs, ignore_raw_counts=ignore_raw_counts
-                )
+        def write(project: HidraProjectFile) -> None:
+            # the sample logs, masks and other information
+            self._hydra_ws.save_experimental_data(
+                project, sub_runs=self._sub_runs, ignore_raw_counts=ignore_raw_counts
+            )
+            self._hydra_ws.save_reduced_diffraction_data(project, sub_runs=self._sub_runs)
+            # Calibrated wave length shall be written
+            self._hydra_ws.save_wavelength(project)
+            # Record which calibration and vanadium run (if any) produced this reduction
+            project.write_reduction_provenance(
+                vanadium_run=self._van_file,
+                instrument=self._instrument,
+                reduction_settings=self._reduction_settings,
+                applied=applied,
+            )
 
-            # the reduced data first, their record last: a record must only ever describe the data beside it (#1141)
-            try:
-                self._hydra_ws.save_reduced_diffraction_data(out_file, sub_runs=self._sub_runs)
-
-                # Calibrated wave length shall be written
-                self._hydra_ws.save_wavelength(out_file)
-
-                # Record which calibration and vanadium run (if any) produced this reduction
-                out_file.write_reduction_provenance(
-                    vanadium_run=self._van_file,
-                    instrument=self._instrument,
-                    reduction_settings=self._reduction_settings,
-                    applied=applied,
-                )
-            except BaseException as save_err:  # also an interrupt (Ctrl-C) part-way through the writes
-                save_failed = True
-                # the file's reduced data may be partly rewritten, so an earlier record no longer describes them
-                try:
-                    out_file.clear_reduction_provenance()
-                except Exception as clear_err:  # the save's own error is the one to raise
-                    Logger("ReductionApp").error(
-                        f"{file_name}: the save failed ({save_err!r}) and its calibration record could not be removed "
-                        f"({clear_err!r}); do not use this file"
-                    )
-                raise
-        except BaseException:
-            save_failed = True
-            raise
-        finally:
-            # also when a write fails, so the file is not left open for a retry; a failure to close must not hide
-            # the save's own error
-            try:
-                out_file.close()
-            except Exception as close_err:
-                if not save_failed:
-                    raise
-                Logger("ReductionApp").error(
-                    f"{file_name}: the failed save's file could not be closed ({close_err!r})"
-                )
+        # a failed or interrupted save leaves an existing file exactly as it was (#1163 review, ekapadi D3)
+        save_project_file(file_name, write, update_from=None)

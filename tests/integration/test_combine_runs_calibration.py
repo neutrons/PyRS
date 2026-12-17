@@ -2,11 +2,11 @@
 
 import shutil
 
-import h5py
-import numpy as np
-
 import pytest
 
+from pyrs.core.calibration import UNKNOWN_ERROR, AppliedCalibration, CalibrationSource
+from pyrs.core.calibration_parameters import SHIFT_PARAMETERS
+from pyrs.core.monosetting import MonoSetting
 from pyrs.interface.combine_runs.combine_runs_model import CombineRunsModel
 from pyrs.projectfile import HidraProjectFile, HidraProjectFileMode  # type: ignore
 from pyrs.projectfile.file_object import CalibrationMismatchError, ReductionMismatchError
@@ -24,23 +24,40 @@ CALIBRATION = {
     "TTH_0": 0.25,
     "Lambda": 1.5306,
     "Status": 1.0,
-    # a reduction record states the geometry the calibration applied to: its distance rebuilds the record (#1141)
     "geometry": {"detector_size": [1024, 1024], "pixel_dimension": [0.3 / 1024, 0.3 / 1024], "arm_length": 0.985},
 }
 REDUCTION = {"mask": {"source": "none"}, "settings": {"num_bins": 720, "eta_step": None}}
 RECORD = {"source": "file", "calibration": CALIBRATION, "provenance": {"schema": 1}, "reduction": REDUCTION}
 
 
-def _copies(tmp_path, records):
-    """Copies of the test project files, each given the calibration record (None: left historic)."""
+def _applied(calibration, l2):
+    """The applied calibration a reduction with `calibration` at `l2` stores (runs 1327 and 1328 used Si422)."""
+    return AppliedCalibration(
+        values=tuple(calibration[key] for key in SHIFT_PARAMETERS),
+        errors=(UNKNOWN_ERROR,) * len(SHIFT_PARAMETERS),
+        wavelength=calibration["Lambda"],
+        wavelength_error=UNKNOWN_ERROR,
+        l2=l2,
+        mono=MonoSetting.Si422,
+        source=CalibrationSource.FILE,
+        status=1,
+    )
+
+
+def _copies(tmp_path, records, *, distances=(0.985, 0.985)):
+    """Copies of the test project files, each given the calibration record (None: left historic) and the applied
+    calibration at its distance, as a reduction writes both."""
     paths = []
-    for original, record in zip(FILES, records):
+    for original, record, l2 in zip(FILES, records, distances):
         path = tmp_path / original.split("/")[-1]
         shutil.copy(original, path)
         if record is not None:
             project = HidraProjectFile(str(path), HidraProjectFileMode.READWRITE)
             project.write_reduction_provenance(
-                calibration_file="HB2B_CAL.json", vanadium_run=record.pop("vanadium", None), applied_calibration=record
+                calibration_file="HB2B_CAL.json",
+                vanadium_run=record.pop("vanadium", None),
+                applied_calibration=record,
+                applied=_applied(record["calibration"], l2),
             )
             project.save(verbose=False)
         paths.append(str(path))
@@ -122,12 +139,8 @@ def test_same_record_at_another_distance_is_not_exported(tmp_path):
     """Files whose records pass CombineRuns' check but were reduced at different distances combine for viewing:
     the combined data carry no calibration, the warning names the file, and the export writes nothing (#1163 review,
     ekapadi D7)"""
-    # Arrange - the same calibration record; L2 logs of 0.985 m and 0.99 m
-    paths = _copies(tmp_path, [dict(RECORD), dict(RECORD)])
-    for path, l2 in zip(paths, (0.985, 0.99)):
-        with h5py.File(path, "a") as h5:
-            logs = h5["raw data/logs"]
-            logs.create_dataset("L2", data=np.full(logs["sub-runs"].shape, l2))
+    # Arrange - the same calibration record, applied at 0.985 m and 0.99 m
+    paths = _copies(tmp_path, [dict(RECORD), dict(RECORD)], distances=(0.985, 0.99))
     model = CombineRunsModel()
     out = tmp_path / "combined.h5"
 
@@ -174,40 +187,31 @@ def test_mask_difference_needs_approval(tmp_path):
     assert [source["record"]["reduction"] for source in record["sources"]] == [REDUCTION, masked]
 
 
-@pytest.mark.parametrize("after_record", [False, True], ids=["before-record", "after-record"])
-def test_failed_export_closes_and_leaves_no_record(tmp_path, monkeypatch, after_record):
-    """An export that fails while writing the record, or after it, closes the file and leaves it with no
-    calibration record (#1163 review)"""
+@pytest.mark.parametrize("over_existing", [False, True], ids=["new-file", "overwrite"])
+def test_failed_export_changes_no_file(tmp_path, monkeypatch, over_existing):
+    """An export that fails once everything is written leaves an existing file as it was, and no new or temporary
+    one (#1163 review)"""
     # Arrange
-    paths = _copies(tmp_path, [dict(RECORD), dict(RECORD)])
     model = CombineRunsModel()
-    model.combine_project_files(paths)
+    model.combine_project_files(_copies(tmp_path, [dict(RECORD), dict(RECORD)]))
+    folder = tmp_path / "exported"
+    folder.mkdir()
+    out = folder / "combined.h5"
+    if over_existing:
+        out.write_bytes(b"an earlier file")
     write = HidraProjectFile.write_reduction_provenance
 
     def fail(self, *args, **kwargs):
-        if after_record:
-            write(self, *args, **kwargs)
+        write(self, *args, **kwargs)
         raise RuntimeError("export failed")
 
     monkeypatch.setattr(HidraProjectFile, "write_reduction_provenance", fail)
-    close, closed = HidraProjectFile.close, []
-
-    def spy(self):
-        closed.append(self.name)
-        close(self)
-
-    monkeypatch.setattr(HidraProjectFile, "close", spy)
-    monkeypatch.setattr(HidraProjectFile, "__del__", lambda self: None)  # only the export's own close counts
-    out = tmp_path / "combined.h5"
 
     # Act
     with pytest.raises(RuntimeError, match="export failed"):
         model.export_project_files(str(out))
 
-    # Assert - the export closed it (not only garbage collection), and it carries no record
-    assert closed == [str(out)]
-    project = HidraProjectFile(str(out), HidraProjectFileMode.READWRITE)
-    record = project.read_reduction_provenance()
-    stored = project.has_applied_calibration()
-    project.close()
-    assert "source" not in record and not stored
+    # Assert
+    assert [path.name for path in folder.iterdir()] == (["combined.h5"] if over_existing else [])
+    if over_existing:
+        assert out.read_bytes() == b"an earlier file"

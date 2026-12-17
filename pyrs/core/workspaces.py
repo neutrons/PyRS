@@ -610,7 +610,7 @@ class HidraWorkspace:
         # load the wave length
         self._load_wave_length(hidra_file)
 
-        # last: a record rebuilt from an older file needs the sample logs and geometry loaded above
+        # last: a load that fails part-way leaves no record
         self._applied_calibration = self._read_applied_calibration(hidra_file)
         self._calibration_mismatches = []
 
@@ -640,10 +640,9 @@ class HidraWorkspace:
         # load sample logs
         self._append_sample_logs(hidra_file)
 
-        # the combined data carry one calibration only if every file carries the same (#1141); #1140 refuses.
-        # Read only while the data before it still carry one: it is a second load of the file.
+        # the combined data carry one calibration only if every file carries the same (#1141)
         if before is not None:
-            appended = self._appended_calibration(hidra_file)
+            appended = self._read_applied_calibration(hidra_file)
             if appended is None or not appended.same_calibration_as(before):
                 carries = "no known calibration, unlike" if appended is None else "another calibration than"
                 reason = f"{hidra_file.name} carries {carries} the data before it"
@@ -943,49 +942,21 @@ class HidraWorkspace:
     def _read_applied_calibration(self, hidra_file) -> Optional[AppliedCalibration]:
         """The calibration a project file's reduced data carry (#1141).
 
-        A file written since #1141 stores it. A file reduced with a calibration file between #1053 and #1141 has it
-        rebuilt from what the file states (:meth:`AppliedCalibration.from_reduction_record`). None when the file
-        records no calibration (reduced before #1053), its record says "unknown" or "none", or it is corrupt or
-        cannot be rebuilt; each is reported. The file still loads: data without a known calibration are refused only
-        where one is needed.
+        None when the file stores no record (reduced by a PyRS before 3.0, or by an early 3.0 development version),
+        or a corrupt one; each is reported. The file still loads: data without a known calibration are refused only
+        where one is needed, and must be reduced again (user decision, 2026-12-17: no record is rebuilt).
         """
-        if hidra_file.has_applied_calibration():
-            try:
-                return hidra_file.read_applied_calibration()
-            except ValueError as corrupt:
-                self._log.warning(str(corrupt))
-                return None
-        # written before #1141: rebuilt from its calibration record, if any
-        try:
-            record = hidra_file.read_reduction_provenance()
-        except ValueError as unreadable:  # e.g. a record whose JSON is damaged
-            self._log.warning(f"{hidra_file.name}: the calibration record cannot be read: {unreadable}")
-            return None
-        if "source" not in record:
+        if not hidra_file.has_applied_calibration():
             self._log.information(
-                f"{hidra_file.name}: no calibration record (reduced by PyRS before 3.0, or never reduced)"
+                f"{hidra_file.name}: no applied calibration record (reduced before PyRS 3.0 stored one, or never "
+                "reduced)"
             )
             return None
         try:
-            return AppliedCalibration.from_reduction_record(record, workspace=self, where=hidra_file.name)
-        # only what from_reduction_record raises for a record it refuses: any other error is a defect in the code,
-        # never turned into "no calibration" (#1163 review, R5)
-        except (RuntimeError, ValueError) as unusable:
-            self._log.warning(f"{hidra_file.name}: the applied calibration cannot be rebuilt: {unusable!r}")
+            return hidra_file.read_applied_calibration()
+        except ValueError as corrupt:
+            self._log.warning(str(corrupt))
             return None
-
-    def _appended_calibration(self, hidra_file: HidraProjectFile) -> Optional[AppliedCalibration]:
-        """The calibration an appended project file's data carry, read from that file alone.
-
-        An older file's record is rebuilt from its own sub-runs' logs and its own geometry: the combined workspace
-        holds the first file's geometry, which would give the appended file the first file's distance.
-
-        Returns:
-            The record, or None when the file carries no known calibration.
-        """
-        alone = HidraWorkspace(f"{self._name} (appended {hidra_file.name})")
-        alone.load_hidra_project(hidra_file, load_raw_counts=False, load_reduced_diffraction=False)
-        return alone._applied_calibration
 
     def set_applied_calibration(self, calibration: AppliedCalibration) -> None:
         """Record the calibration applied to this workspace's reduced data (#1141).

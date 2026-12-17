@@ -180,8 +180,8 @@ class HB2BReductionManager:
         #
         # Opened READONLY unconditionally: this method only ever reads, and it
         # closes the handle before returning, so no caller can write through it.
-        # Every save path opens its own READWRITE handle by filename --
-        # `ReductionApp.save_diffraction_data` (in `powder_pattern.py`),
+        # Every save path opens its own handle by filename --
+        # `ReductionApp.save_diffraction_data` (in `powder_pattern.py`, a new file),
         # `TextureFittingModel.save_fit_result` and `PeakFittingModel.save_fit_result`.
         #
         # It previously chose the mode from `os.access(..., os.W_OK)`, i.e. from
@@ -375,36 +375,40 @@ class HB2BReductionManager:
         self._last_reduction_engine = None
         self._last_engine_position = None
 
-        for sub_run in sub_run_list:
-            if eta_step is None:
-                # reduce sub run
-                self.reduce_sub_run_diffraction(
-                    workspace,
-                    sub_run,
-                    det_pos_shift,
-                    mask_vec_tuple=(mask_id, mask_vec),
-                    min_2theta=min_2theta,
-                    max_2theta=max_2theta,
-                    num_bins=num_bins,
-                    delta_2theta=delta_2theta,
-                    vanadium_counts=vanadium_counts,
-                )
-            else:
-                # reduce sub run texture
-                self.reduce_sub_run_texture(
-                    workspace,
-                    sub_run,
-                    det_pos_shift,
-                    mask_vec_tuple=(mask_id, mask_vec),
-                    min_2theta=min_2theta,
-                    max_2theta=max_2theta,
-                    num_bins=num_bins,
-                    vanadium_counts=vanadium_counts,
-                    eta_step=eta_step,
-                    eta_min=eta_min,
-                    eta_max=eta_max,
-                    delta_2theta=delta_2theta,
-                )
+        try:
+            for sub_run in sub_run_list:
+                if eta_step is None:
+                    # reduce sub run
+                    self.reduce_sub_run_diffraction(
+                        workspace,
+                        sub_run,
+                        det_pos_shift,
+                        mask_vec_tuple=(mask_id, mask_vec),
+                        min_2theta=min_2theta,
+                        max_2theta=max_2theta,
+                        num_bins=num_bins,
+                        delta_2theta=delta_2theta,
+                        vanadium_counts=vanadium_counts,
+                    )
+                else:
+                    # reduce sub run texture
+                    self.reduce_sub_run_texture(
+                        workspace,
+                        sub_run,
+                        det_pos_shift,
+                        mask_vec_tuple=(mask_id, mask_vec),
+                        min_2theta=min_2theta,
+                        max_2theta=max_2theta,
+                        num_bins=num_bins,
+                        vanadium_counts=vanadium_counts,
+                        eta_step=eta_step,
+                        eta_min=eta_min,
+                        eta_max=eta_max,
+                        delta_2theta=delta_2theta,
+                    )
+        except BaseException:  # also an interrupt: no sub-runs reduced beside others that are not (#1163 review)
+            workspace.reset_diffraction_data()
+            raise
 
     def setup_reduction_engine(self, workspace, sub_run, geometry_calibration):
         """Setup reduction engine to reduce data (workspace or vector) to 2-theta ~ I

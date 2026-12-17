@@ -13,7 +13,7 @@ live here.
 import os
 
 from qtpy.QtCore import Qt  # type: ignore
-from qtpy.QtWidgets import QMainWindow, QVBoxLayout  # type: ignore
+from qtpy.QtWidgets import QMainWindow, QMessageBox, QVBoxLayout  # type: ignore
 
 from pyrs.interface.gui_helper import browse_dir, browse_file, parse_combo_box, pop_message
 from pyrs.interface.manual_reduction.manual_reduction_model import is_run_specification, parse_run_numbers
@@ -276,6 +276,9 @@ class ManualReductionViewer(QMainWindow):
         vanadium_file = str(self.ui.lineEdit_vanRunNumber.text().strip()) or None
 
         try:
+            # asked once for the whole batch, before anything is reduced
+            if calibration_file is not None and not self._accept_undetermined_errors(calibration_file):
+                return
             labels = self._ctrl.reduce(
                 jobs,
                 output_dir,
@@ -290,6 +293,26 @@ class ManualReductionViewer(QMainWindow):
             return
 
         self._populate_runs(labels)
+
+    def _accept_undetermined_errors(self, calibration_file: str) -> bool:
+        """Ask the user before applying a calibration file some of whose errors are not finite (#1163 review, R1).
+
+        Returns:
+            True if every error is usable, or the user accepts recording those as unknown.
+        """
+        undetermined = self._ctrl.undetermined_calibration_errors(calibration_file)
+        if not undetermined:
+            return True
+        answer = QMessageBox.question(
+            self,
+            "Calibration errors not determined",
+            f"{calibration_file} gives no usable error (NaN or infinite) for: {', '.join(undetermined)}.\n\n"
+            "The reduced files will record these errors as unknown (-2). The calibration values, and the reduced "
+            "patterns, do not change.\n\nReduce with this calibration?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        return answer == QMessageBox.Yes
 
     def _build_reduction_jobs(self):
         """Build the list of ``(label, nexus_file)`` to reduce from the input box.

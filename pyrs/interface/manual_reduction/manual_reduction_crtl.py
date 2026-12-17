@@ -12,6 +12,8 @@ never touches ``self.ui``. Data-access failures are raised as ``RuntimeError`` f
 the view to surface to the user.
 """
 
+from typing import List
+
 from pyrs.dataobjects.constants import HidraConstants  # type: ignore
 
 
@@ -87,6 +89,10 @@ class ManualReductionCrtl:
             calibration=calibration,
             vanadium_file=vanadium_file,
         )
+
+    def undetermined_calibration_errors(self, calibration_file: str) -> List[str]:
+        """The parameters of ``calibration_file`` whose error is not finite, for the view to ask the user about."""
+        return self._model.undetermined_calibration_errors(calibration_file)
 
     def select_run(self, label):
         """Make the reduced run ``label`` current and return its sub-runs.

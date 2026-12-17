@@ -17,12 +17,10 @@ from pyrs.core.calibration import (
     nominal_calibration,
     reduction_l2,
     run_monosetting,
-    stated_l2,
 )
-from pyrs.core.instrument_geometry import NO_WORKSPACE_WAVELENGTH, DENEXDetectorShift
+from pyrs.core.instrument_geometry import DENEXDetectorShift
 from pyrs.core.monosetting import MonoSetting
 from pyrs.core.workspaces import HidraWorkspace
-from pyrs.utilities.calibration_file_io import calibration_to_dict
 from tests.util.workspace_helpers import make_minimal_HidraWorkspace
 
 SHIFT = DENEXDetectorShift(-0.0154027, -0.00255874, -0.0445212, 0.0642667, -0.254056, 0.16946, 0.85294)
@@ -56,16 +54,17 @@ def test_hash_ignores_source_and_status():
     assert in_session.same_calibration_as(from_file)
 
 
-def test_negative_zero_is_zero():
+@pytest.mark.parametrize("field, zeros", [("values", (0.0,) * 7), ("errors", (0.0,) * 7), ("wavelength_error", 0.0)])
+def test_negative_zero_is_zero(field, zeros):
     """-0.0 and 0.0 are the same number, so the same calibration, although their bytes differ (#1163 review)"""
     # Arrange
-    positive = _refined(values=(0.0,) * 7)
+    positive = _refined(**{field: zeros})
 
     # Act
-    negative = _refined(values=(-0.0,) * 7)
+    negative = _refined(**{field: tuple(-zero for zero in zeros) if isinstance(zeros, tuple) else -zeros})
 
     # Assert
-    assert negative.same_calibration_as(positive) and negative.to_dict() == positive.to_dict()
+    assert negative.same_calibration_as(positive)
 
 
 def test_equality_is_identity():
@@ -239,7 +238,7 @@ def test_unrecognised_stored_source_raises(value):
         ({"wavelength": 0.0}, "wavelength must be"),
         ({"wavelength_error": -0.5}, "wavelength error must be"),
         ({"l2": float("inf")}, "L2 must be"),
-        ({"source": CalibrationSource.NONE}, "must be the nominal one"),
+        ({"source": CalibrationSource.NONE}, "must have values 0 and every error -1"),
     ],
     ids=[
         "six-values",
@@ -401,134 +400,6 @@ def test_unknown_rotation_raises():
         run_monosetting(workspace, [1, 2])
 
 
-def _record(source, calibration, **more):
-    return dict(source=source, calibration=calibration, **more)
-
-
-def _loaded_workspace(**kwargs):
-    """A workspace as a project file loads it: mrot 0 (Si511), instrument arm length 2.0, no L2 log."""
-    return make_minimal_HidraWorkspace(sub_runs=[1, 2], **kwargs)
-
-
-def test_older_none_record_raises():
-    """A #1053 record of no calibration file is not rebuilt: the data must be reduced again (user decision)"""
-    # Act / Assert
-    with pytest.raises(ValueError, match="reduced without a calibration file by a PyRS 3.0 development version"):
-        AppliedCalibration.from_reduction_record(_record("none", None), workspace=_loaded_workspace(), where="run.h5")
-
-
-def test_rebuilt_file_record_keeps_values():
-    """A #1053 record of a calibration file carries everything: values, errors, wavelength and status"""
-    # Arrange
-    stored = calibration_to_dict(SHIFT, ERROR, 1.5306, 1e-5, 1)
-
-    # Act
-    rebuilt = AppliedCalibration.from_reduction_record(
-        _record("file", stored), workspace=_loaded_workspace(), where="run.h5"
-    )
-
-    # Assert
-    assert rebuilt.source is CalibrationSource.FILE and rebuilt.status == 1
-    assert rebuilt.shift.convert_to_dict() == SHIFT.convert_to_dict()
-    assert rebuilt.shift_error.convert_to_dict() == ERROR.convert_to_dict()
-    assert (rebuilt.wavelength, rebuilt.wavelength_error, rebuilt.l2) == (1.5306, 1e-5, 2.0)
-
-
-@pytest.mark.parametrize(
-    "stored_lambda, expected",
-    [(1.55, (1.55, UNKNOWN_ERROR)), (float("nan"), (float(MonoSetting.Si511), DEFAULT_ERROR))],
-    ids=["lambda", "none-in-workspace"],
-)
-def test_rebuilt_workspace_record_has_unknown_errors(stored_lambda, expected):
-    """A #1053 workspace shift: its values, errors -2, and its wavelength if it stored one; the nominal one only
-    when the record states the workspace had none"""
-    # Arrange
-    stored = dict(SHIFT.convert_to_dict(), Lambda=stored_lambda)
-
-    # Act
-    rebuilt = AppliedCalibration.from_reduction_record(
-        _record("workspace", stored, lambda_source=NO_WORKSPACE_WAVELENGTH),
-        workspace=_loaded_workspace(),
-        where="run.h5",
-    )
-
-    # Assert
-    assert rebuilt.source is CalibrationSource.WORKSPACE and rebuilt.status is None
-    assert rebuilt.shift.convert_to_dict() == SHIFT.convert_to_dict()
-    assert rebuilt.errors == (UNKNOWN_ERROR,) * 7
-    assert (rebuilt.wavelength, rebuilt.wavelength_error) == expected
-
-
-def test_rebuilt_unstated_workspace_wavelength_raises():
-    """A #1053 workspace shift whose wavelength was not recorded because it differed between sub-runs cannot be
-    stated: never rebuilt with the nominal wavelength (#1163 review, ekapadi D5)"""
-    # Arrange
-    stored = dict(SHIFT.convert_to_dict(), Lambda=None)
-    record = _record(
-        "workspace", stored, lambda_source="workspace calibrated wavelength differs between sub-runs: not recorded"
-    )
-
-    # Act / Assert
-    with pytest.raises(ValueError, match="run.h5: the workspace calibration's wavelength was not recorded"):
-        AppliedCalibration.from_reduction_record(record, workspace=_loaded_workspace(), where="run.h5")
-
-
-@pytest.mark.parametrize(
-    "record, match",
-    [
-        ({"source": "unknown", "error": "could not be recorded"}, "calibration source 'unknown'"),
-        ({"calibration": None}, "calibration source None"),
-        (_record("file", None), "holds no calibration"),
-        (_record("file", {"Shift_x": 0.0}), "Lambda"),
-    ],
-    ids=["unknown", "no-source", "no-calibration", "no-wavelength"],
-)
-def test_unstatable_record_raises(record, match):
-    """A record that cannot state its calibration is not rebuilt (#1141)"""
-    # Act / Assert
-    with pytest.raises(ValueError, match=match):
-        AppliedCalibration.from_reduction_record(record, workspace=_loaded_workspace(), where="run.h5")
-
-
-@pytest.mark.parametrize(
-    "record",
-    [
-        _record("file", {"geometry": {"arm_length": 0.95}}),
-        _record("file", {"geometry": {"arm_length": 0.99}}, run_geometry={"arm_length": 0.95}),
-    ],
-    ids=["calibration-geometry", "run-geometry"],
-)
-def test_stated_l2_from_record_geometry(record):
-    """No L2 log and no geometry in the file: the record's run geometry, else the calibration's"""
-    # Arrange
-    workspace = _loaded_workspace(with_instrument=False)
-
-    # Act / Assert
-    assert stated_l2(workspace, [1, 2], record=record, where="run.h5") == 0.95
-
-
-def test_stated_l2_prefers_the_log():
-    # Arrange
-    workspace = _loaded_workspace(with_instrument=False)
-    workspace.set_sample_log("L2", np.array([1, 2]), np.array([0.97, 0.97]))
-
-    # Act / Assert
-    assert (
-        stated_l2(workspace, [1, 2], record=_record("file", {"geometry": {"arm_length": 0.95}}), where="run.h5")
-        == 0.97
-    )
-
-
-def test_unstated_l2_raises():
-    """Nothing in the file states the distance: never a default (user decision)"""
-    # Arrange
-    workspace = _loaded_workspace(with_instrument=False)
-
-    # Act / Assert
-    with pytest.raises(ValueError, match="run.h5: the distance its reduction used is not stated"):
-        stated_l2(workspace, [1, 2], record=_record("file", {"Shift_x": 0.0}), where="run.h5")
-
-
 def test_reduction_l2_without_log_or_geometry_raises():
     # Arrange
     workspace = HidraWorkspace("bare")
@@ -537,24 +408,6 @@ def test_reduction_l2_without_log_or_geometry_raises():
     # Act / Assert
     with pytest.raises(RuntimeError, match="no L2 log and no instrument geometry"):
         reduction_l2(workspace, [1, 2])
-
-
-@pytest.mark.parametrize(
-    "key, stored_value",
-    [("error_Lambda", None), ("Status", None), ("Status", json.loads("1e309")), ("Status", 1.7)],
-    ids=["null-wavelength-error", "null-status", "infinite-status", "fractional-status"],
-)
-def test_unreadable_older_file_record_raises(key, stored_value):
-    """An older record's value that cannot be read (NaN written as null, or 1e309) is refused as unstatable, so
-    the file still loads without a record rather than failing to load (#1163 code review)"""
-    # Arrange
-    stored = dict(calibration_to_dict(SHIFT, ERROR, 1.5306, 1e-5, 1), **{key: stored_value})
-
-    # Act / Assert
-    with pytest.raises(ValueError, match="run.h5: recorded calibration cannot be read"):
-        AppliedCalibration.from_reduction_record(
-            _record("file", stored), workspace=_loaded_workspace(), where="run.h5"
-        )
 
 
 def test_fractional_status_raises():

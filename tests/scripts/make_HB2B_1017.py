@@ -45,7 +45,7 @@ def write_project() -> None:
     reducer.load_hidra_workspace(workspace)
     reducer.reduce_data(sub_runs=None, instrument_file=None, calibration_file=None, mask=None, num_bins=1000)
     reducer.save_diffraction_data(str(PROJECT), ignore_raw_counts=False)
-    # reduction's save writes no instrument geometry (DD-34); record the one the reduction used, which the
+    # reduction's save writes no instrument geometry (DD-38); record the one the reduction used, which the
     # powder-pattern tests need to reduce the raw counts again
     project = HidraProjectFile(str(PROJECT), HidraProjectFileMode.READWRITE)
     project.write_instrument_geometry(HidraSetup(workspace.get_instrument_setup()))

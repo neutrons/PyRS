@@ -1,8 +1,11 @@
 # Class providing a series of static methods to work with files
 from pyrs.utilities import checkdatatypes
+from pyrs.core.calibration_errors import usable_errors
+from pyrs.core.calibration_parameters import SHIFT_PARAMETERS
 from pyrs.core.instrument_geometry import DENEXDetectorShift, DENEXDetectorGeometry
 import json
 import math
+from typing import List
 import warnings
 
 
@@ -155,7 +158,28 @@ def read_calibration_file(calibration_file_name, require_wavelength=True):
     return read_calibration_json_file(calibration_file_name, require_wavelength=require_wavelength)
 
 
-CALIBRATION_PARAMETERS = ("Shift_x", "Shift_y", "Shift_z", "Rot_x", "Rot_y", "Rot_z", "TTH_0", "Lambda")
+CALIBRATION_PARAMETERS = (*SHIFT_PARAMETERS, "Lambda")
+
+
+def undetermined_errors(calibration_file_name: str) -> List[str]:
+    """The parameters of a calibration file whose error is NaN or infinite: reduction records it as -2 (unknown).
+
+    For asking the user before a reduction applies the file (#1163 review, ekapadi R1).
+
+    Args:
+        calibration_file_name: A JSON or NeXus calibration file.
+
+    Returns:
+        Their names, in the file's parameter order; empty when every error is usable.
+
+    Raises:
+        ValueError: If the file cannot be applied (:func:`read_calibration_file`), or an error is a negative other
+            than -1 or -2.
+        RuntimeError: If it cannot be read as a calibration.
+    """
+    _, shift_error, _, wavelength_error, _ = read_calibration_file(calibration_file_name)
+    errors = dict(shift_error.convert_to_dict(), Lambda=float(wavelength_error))
+    return usable_errors(errors, where=str(calibration_file_name))[1]
 
 
 class IncompleteCalibrationError(ValueError):

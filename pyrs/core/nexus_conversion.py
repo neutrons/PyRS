@@ -17,7 +17,7 @@ from pyrs.core import workspaces
 from pyrs.core.instrument_geometry import DENEXDetectorGeometry, HidraSetup
 from pyrs.core import MonoSetting  # type: ignore
 from pyrs.dataobjects import HidraConstants  # type: ignore
-from pyrs.projectfile import HidraProjectFile, HidraProjectFileMode  # type: ignore
+from pyrs.projectfile import HidraProjectFile, save_project_file  # type: ignore
 from pyrs.utilities import checkdatatypes
 
 SUBRUN_LOGNAME = "scan_index"
@@ -751,16 +751,32 @@ class NeXusConvertingApp:
         self.split_sample_logs(sub_runs)
 
         # set the nominal wavelength from the nexus file
-        runObj = self._event_wksp.run()
-        if runObj.hasProperty("MonoSetting"):
-            monosetting = MonoSetting.getFromIndex(runObj.getPropertyAsSingleValue("MonoSetting"))
-        else:
-            # monosetting = MonoSetting.getFromRotation(runObj.getPropertyAsSingleValue('mrot'))
-            monosetting = MonoSetting.getFromRotation(self._hidra_workspace.get_sample_log_values("mrot", sub_runs=1))
-
+        monosetting = self._monosetting()
         self._hidra_workspace.set_wavelength(float(monosetting), calibrated=False)
 
         return self._hidra_workspace
+
+    def _monosetting(self) -> MonoSetting:
+        """The run's monochromator setting, from its ``mrot`` log: the angle it was measured at, and what a reduction
+        records (`pyrs.core.calibration.run_monosetting`).
+
+        Raises:
+            RuntimeError: If the run also has a ``MonoSetting`` log and it names another setting: one of the two is
+                wrong, and choosing either would set a wrong wavelength silently (#1163 review).
+            ValueError: If the ``mrot`` angle matches no monochromator.
+        """
+        first = int(self._hidra_workspace.get_sub_runs()[0])  # not always 1: sub-runs are the scan indices measured
+        mrot = float(self._hidra_workspace.get_sample_log_value("mrot", first))
+        from_rotation = MonoSetting.getFromRotation(mrot)
+        run = self._event_wksp.run()
+        if run.hasProperty("MonoSetting"):
+            from_log = MonoSetting.getFromIndex(run.getPropertyAsSingleValue("MonoSetting"))
+            if from_log is not from_rotation:
+                raise RuntimeError(
+                    f"{self._hidra_workspace.name}: the run's MonoSetting log says {from_log}, but its mrot angle "
+                    f"{mrot} is {from_rotation}'s; its monochromator cannot be determined"
+                )
+        return from_rotation
 
     def save(self, projectfile):
         """
@@ -777,17 +793,12 @@ class NeXusConvertingApp:
             description="Converted Hidra project file",
         )
 
-        # remove file if it already exists
-        if os.path.exists(projectfile):
-            self._log.information('Projectfile "{}" exists, removing previous version'.format(projectfile))
-            os.remove(projectfile)
+        def write(project: HidraProjectFile) -> None:
+            # Set geometry
+            project.write_instrument_geometry(HidraSetup(self._hidra_workspace.get_instrument_setup()))
+            # where the mask came from, so a later reduction of this file can record it (#1068)
+            project.write_mask_source(self._hidra_workspace.get_detector_mask_source())
+            # save experimental data/detector counts
+            self._hidra_workspace.save_experimental_data(project)
 
-        # save
-        hydra_file = HidraProjectFile(projectfile, HidraProjectFileMode.OVERWRITE)
-
-        # Set geometry
-        hydra_file.write_instrument_geometry(HidraSetup(self._hidra_workspace.get_instrument_setup()))
-        # where the mask came from, so a later reduction of this file can record it (#1068)
-        hydra_file.write_mask_source(self._hidra_workspace.get_detector_mask_source())
-        # save experimental data/detector counts
-        self._hidra_workspace.save_experimental_data(hydra_file)
+        save_project_file(projectfile, write, update_from=None)

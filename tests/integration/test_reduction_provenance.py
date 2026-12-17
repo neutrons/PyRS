@@ -7,8 +7,9 @@ import numpy as np
 import pytest
 
 from pyrs.calibration.provenance import file_record
-from pyrs.core.calibration import AppliedCalibration, CalibrationSource, nominal_calibration
-from pyrs.core.instrument_geometry import DENEXDetectorGeometry, DENEXDetectorShift, HidraSetup
+from pyrs.core.calibration import CalibrationSource, nominal_calibration
+from pyrs.core.calibration_source import LambdaSource
+from pyrs.core.instrument_geometry import DENEXDetectorShift
 from pyrs.core.monosetting import MonoSetting
 from pyrs.core.nexus_conversion import NeXusConvertingApp
 from pyrs.core.powder_pattern import ReductionApp
@@ -105,7 +106,7 @@ def test_workspace_shift_is_recorded_without_invented_errors(tmp_path):
     }
     assert list(shift.values()) == [0.001, -0.002, 0.003, 0.1, -0.2, 0.3, 0.25]
     assert record["calibration"]["Lambda"] is None  # the nominal (mono) wavelength is not recorded as applied
-    assert record["lambda_source"] == "workspace has no calibrated wavelength: not recorded"
+    assert record["lambda_source"] == LambdaSource.NOT_CALIBRATED
     assert "Status" not in record["calibration"] and "provenance" not in record
 
 
@@ -117,7 +118,7 @@ def test_workspace_calibrated_wavelength_is_recorded(tmp_path):
     record = _reduce(tmp_path, workspace_shift=shift, workspace_wavelength=1.5306)
 
     # Assert
-    assert record["calibration"]["Lambda"] == 1.5306 and record["lambda_source"] == "workspace calibrated wavelength"
+    assert record["calibration"]["Lambda"] == 1.5306 and record["lambda_source"] == LambdaSource.WORKSPACE
     assert record["calibration"]["geometry"] == RUN_GEOMETRY and record["geometry_source"] == "run"
 
 
@@ -218,24 +219,6 @@ def test_older_project_file_mask_source_is_not_recorded():
     assert workspace.get_detector_mask_source() == {"source": "not recorded"}
 
 
-def test_appended_reduction_replaces_the_record(tmp_path):
-    """A reduction saved into an existing file (append_mode) replaces its record: one record, the newest"""
-    # Arrange
-    path = tmp_path / "reduced.h5"
-    workspace = NeXusConvertingApp(RUN, MASK).convert()
-    for num_bins in (256, 128):
-        reducer = ReductionApp()
-        reducer.load_hidra_workspace(workspace)
-
-        # Act - the second pass is saved into the first one's file
-        reducer.reduce_data(sub_runs=[1], instrument_file=None, calibration_file=None, mask=None, num_bins=num_bins)
-        reducer.save_diffraction_data(str(path), append_mode=path.exists())
-
-    # Assert - the mask is kept, the binning is the newest
-    record = _reduction_record(path)
-    assert record["mask"] == dict(file_record(MASK), source="file") and record["settings"]["num_bins"] == 128
-
-
 def _reducer(calibration_file=None):
     """Sub-runs 1-2 of the run reduced (not saved): the reducer, and the workspace carrying what it applied."""
     workspace = NeXusConvertingApp(RUN, MASK).convert()
@@ -322,7 +305,7 @@ def test_saved_calibration_reloads(tmp_path, calibration_file):
 )
 def test_append_keeps_only_a_shared_calibration(tmp_path, first, appended, kept):
     """Combined data carry a calibration only if every file carries the same one (#1141); a file without a
-    record (here reduced without a calibration file before #1141) breaks it whichever comes first"""
+    record (here written before #1141) breaks it whichever comes first"""
     # Arrange
     paths = []
     for name, calibration_file in (("first.h5", first), ("appended.h5", appended)):
@@ -373,53 +356,6 @@ def test_append_of_another_known_calibration_is_refused(tmp_path):
         combined.get_applied_calibration()
 
 
-def _write_geometry(path, arm_length):
-    """Store an instrument geometry in a project file, as converted files carry one."""
-    project = HidraProjectFile(str(path), HidraProjectFileMode.READWRITE)
-    project.write_instrument_geometry(
-        HidraSetup(DENEXDetectorGeometry(1024, 1024, 0.3 / 1024, 0.3 / 1024, arm_length, False))
-    )
-    project.close()
-
-
-@pytest.mark.parametrize(
-    "stated_by, appended_l2, kept",
-    [("record", 0.99, False), ("record", 0.985, True), ("geometry", 0.99, False), ("geometry", 0.985, True)],
-    ids=["record-other-distance", "record-same-distance", "geometry-other-distance", "geometry-same-distance"],
-)
-def test_appended_older_file_keeps_its_own_distance(tmp_path, stated_by, appended_l2, kept):
-    """An appended file reduced between #1053 and #1141 is rebuilt at the distance it states (its record's run
-    geometry, or its own geometry), never at the first file's: the same calibration at another distance is another
-    calibration (#1141 review)"""
-    # Arrange - both reduced with REFERENCE, without L2 logs; the first file stores a 0.985 m geometry
-    paths = []
-    for name in ("first.h5", "appended.h5"):
-        path, _ = _saved(tmp_path, name, REFERENCE)
-        _as_written_before_1141(path)
-        paths.append(path)
-    _write_geometry(paths[0], 0.985)
-    if stated_by == "record":
-        with h5py.File(paths[1], "a") as h5:
-            h5["instrument/calibration"].attrs["calibration_run_geometry"] = json.dumps(
-                dict(RUN_GEOMETRY, arm_length=appended_l2)
-            )
-    else:
-        _write_geometry(paths[1], appended_l2)
-    combined = _loaded(paths[0])
-    assert combined.get_applied_calibration().l2 == 0.985
-    assert _loaded(paths[1]).get_applied_calibration().l2 == appended_l2
-
-    # Act
-    project = HidraProjectFile(str(paths[1]), HidraProjectFileMode.READONLY)
-    combined.append_hidra_project(project)
-    project.close()
-
-    # Assert
-    assert combined.has_applied_calibration() is kept
-    reasons = [] if kept else [f"{paths[1]} carries another calibration than the data before it"]
-    assert combined.calibration_mismatches == reasons
-
-
 def test_older_project_file_loads_without_record():
     """A project file reduced before #1053 still loads; it just carries no applied calibration"""
     # Act
@@ -437,42 +373,11 @@ def _as_written_before_1141(path):
         del group.attrs["calibration_hash"]
 
 
-def test_older_file_record_is_rebuilt(tmp_path):
-    """A file reduced with a calibration file between #1053 and #1141 gets the same record back (option A): its
-    distance from the geometry its record states, as HB2B_3510 has no L2 log and the file no geometry"""
-    # Arrange
-    path, reduced = _saved(tmp_path, "reduced.h5", REFERENCE)
-    _as_written_before_1141(path)
-
-    # Act
-    loaded = _loaded(path)
-
-    # Assert
-    assert loaded.get_applied_calibration().same_calibration_as(reduced.get_applied_calibration())
-
-
-@pytest.mark.parametrize("raised", [KeyError, IndexError, TypeError])
-def test_rebuild_defect_is_not_hidden(tmp_path, monkeypatch, raised):
-    """Only a record the rebuild refuses loads without a calibration: any other error in the rebuild is a defect
-    in the code, raised rather than reported as "no calibration" (#1163 review, R5)"""
+def test_file_without_stored_record_is_not_rebuilt(tmp_path):
+    """A file reduced with a calibration file by an early 3.0 development version holds only the descriptive record:
+    it loads, without a calibration, and its data must be reduced again (user decision, 2026-12-17)"""
     # Arrange
     path, _ = _saved(tmp_path, "reduced.h5", REFERENCE)
-    _as_written_before_1141(path)
-
-    def fail(*args, **kwargs):
-        raise raised("a defect in the rebuild")
-
-    monkeypatch.setattr(AppliedCalibration, "from_reduction_record", fail)
-
-    # Act / Assert
-    with pytest.raises(raised, match="a defect in the rebuild"):
-        _loaded(path)
-
-
-def test_older_none_record_is_not_rebuilt(tmp_path):
-    """Reduced without a calibration file before #1141: no record, so it is refused where one is needed"""
-    # Arrange
-    path, _ = _saved(tmp_path, "reduced.h5")
     _as_written_before_1141(path)
 
     # Act
@@ -480,6 +385,7 @@ def test_older_none_record_is_not_rebuilt(tmp_path):
 
     # Assert
     assert not loaded.has_applied_calibration()
+    assert loaded.get_reduced_diffraction_data(1)[0].size > 0  # still loads for viewing
 
 
 def test_unstatable_calibration_stops_before_reducing(tmp_path, monkeypatch):
@@ -505,27 +411,6 @@ def test_unstatable_calibration_stops_before_reducing(tmp_path, monkeypatch):
             sub_runs=[1, 2], instrument_file=None, calibration_file=str(calibration), mask=None, num_bins=256
         )
     assert not reduced and not workspace.has_applied_calibration()
-
-
-@pytest.mark.parametrize("value", [None, 10**400], ids=["null", "too-large"])
-def test_unreadable_older_record_still_loads(tmp_path, value):
-    """An older record with a null value, or a number too large for a float, cannot be rebuilt, but the file still
-    loads, without a record"""
-    # Arrange - a #1053-era record whose calibration holds such an error (`jsonable` writes NaN as null)
-    path, _ = _saved(tmp_path, "reduced.h5", REFERENCE)
-    _as_written_before_1141(path)
-    with h5py.File(path, "a") as h5:
-        group = h5["instrument/calibration"]
-        stored = json.loads(group["calibration_json"][()])
-        stored["error_Shift_x"] = value
-        del group["calibration_json"]
-        group.create_dataset("calibration_json", data=json.dumps(stored))
-
-    # Act
-    loaded = _loaded(path)
-
-    # Assert
-    assert not loaded.has_applied_calibration()
 
 
 def test_tampered_stored_record_is_not_rebuilt(tmp_path):
@@ -660,6 +545,7 @@ def test_failed_rereduction_leaves_no_record(monkeypatch):
     (#1141 review)"""
     # Arrange - sub-run 1 is reduced again, then sub-run 2 fails
     reducer, workspace = _reducer(REFERENCE)
+    wavelength_before = workspace.get_wavelength(True, True)
     reduce_sub_run = reducer._reduction_manager.reduce_sub_run_diffraction
 
     def fails_on_sub_run_2(workspace, sub_run, *args, **kwargs):
@@ -673,8 +559,42 @@ def test_failed_rereduction_leaves_no_record(monkeypatch):
     with pytest.raises(RuntimeError, match="sub-run 2 failed"):
         reducer.reduce_data(sub_runs=[1, 2], instrument_file=None, calibration_file=None, mask=None, num_bins=256)
 
-    # Assert
+    # Assert - no sub-run 1 reduced again beside the rest, and the wavelength of neither reduction is mislabelled
     assert not workspace.has_applied_calibration()
+    with pytest.raises((RuntimeError, KeyError, TypeError)):
+        workspace.get_reduced_diffraction_data(1)
+    assert workspace.get_wavelength(True, True) == wavelength_before
+
+
+@pytest.mark.parametrize("calibration_file", [REFERENCE, None], ids=["file", "nominal"])
+@pytest.mark.parametrize("step", ["load_vanadium", "get_mask_vector"])
+def test_failure_before_reducing_keeps_the_wavelength(monkeypatch, step, calibration_file):
+    """A re-reduction that fails before it resets the data leaves the earlier data and their wavelength together,
+    with no record: never the earlier data beside the new wavelength (#1163 review, ekapadi D6)"""
+    # Arrange - a workspace whose wavelength is neither REFERENCE's nor the nominal one
+    reducer, workspace = _reducer(REFERENCE)
+    workspace.set_wavelength(1.6, True)
+    intensity_before = np.array(reducer.get_diffraction_data(1)[1], copy=True)
+
+    def fails(*args, **kwargs):
+        raise OSError(f"injected failure: {step}")
+
+    monkeypatch.setattr(reducer._reduction_manager, step, fails)
+
+    # Act
+    with pytest.raises(OSError, match=f"injected failure: {step}"):
+        reducer.reduce_data(
+            sub_runs=[1, 2],
+            instrument_file=None,
+            calibration_file=calibration_file,
+            van_file="van.h5" if step == "load_vanadium" else None,
+            mask="upper" if step == "get_mask_vector" else None,
+            num_bins=256,
+        )
+
+    # Assert
+    assert workspace.get_wavelength(True, True) == 1.6 and not workspace.has_applied_calibration()
+    np.testing.assert_array_equal(reducer.get_diffraction_data(1)[1], intensity_before)
 
 
 def _failing(step):
@@ -710,58 +630,46 @@ def _failing(step):
 
 
 @pytest.mark.parametrize("step", ["nothing", "data", "wavelength", "record", "after-record"])
-@pytest.mark.parametrize("into_existing", [False, True], ids=["new-file", "append"])
-def test_failed_save_leaves_no_record(tmp_path, monkeypatch, step, into_existing):
-    """A save that fails at any write leaves no calibration record: never the new one beside old or partly written
-    data, nor the old one beside data the save may have changed. A file already holding a reduction loses its record
-    even when the failure comes before anything is written (#1141 review: deliberately conservative). In a new file
-    the record is written last, so only "after-record" needs the cleanup there; the other new-file cases pin the
-    order of the writes."""
+@pytest.mark.parametrize("over_existing", [False, True], ids=["new-file", "overwrite"])
+def test_failed_save_changes_no_file(tmp_path, monkeypatch, step, over_existing):
+    """A save that fails at any write leaves an existing file exactly as it was, creates no new one, and leaves no
+    temporary file behind (#1163 review, ekapadi D3 and R5)"""
     # Arrange
     path = tmp_path / "reduced.h5"
-    workspace = NeXusConvertingApp(RUN, MASK).convert()
-    if into_existing:
-        reducer = ReductionApp()
-        reducer.load_hidra_workspace(workspace)
-        reducer.reduce_data(sub_runs=[1], instrument_file=None, calibration_file=REFERENCE, mask=None, num_bins=256)
-        reducer.save_diffraction_data(str(path))
-        existing = HidraProjectFile(str(path), HidraProjectFileMode.READONLY)
-        assert existing.read_applied_calibration().source is CalibrationSource.FILE  # what the save must remove
-        existing.close()
-    reducer = ReductionApp()
-    reducer.load_hidra_workspace(workspace)
-    reducer.reduce_data(sub_runs=[1], instrument_file=None, calibration_file=None, mask=None, num_bins=256)
+    if over_existing:
+        _saved(tmp_path, "reduced.h5", REFERENCE)
+    content = path.read_bytes() if over_existing else None
+    reducer, _ = _reducer()
     monkeypatch.setattr(*_failing(step))
 
     # Act
     with pytest.raises(OSError, match=f"injected failure: {step}"):
-        reducer.save_diffraction_data(str(path), append_mode=into_existing)
+        reducer.save_diffraction_data(str(path))
 
     # Assert
-    project = HidraProjectFile(str(path), HidraProjectFileMode.READONLY)
-    try:
-        with pytest.raises(RuntimeError, match="no applied calibration record"):
-            project.read_applied_calibration()
-        record = project.read_reduction_provenance()
-        assert "source" not in record and "reduction" not in record
-    finally:
-        project.close()
+    assert [entry.name for entry in tmp_path.iterdir()] == (["reduced.h5"] if over_existing else [])
+    if over_existing:
+        assert path.read_bytes() == content
 
 
-def test_failed_cleanup_keeps_the_save_error(tmp_path, monkeypatch):
-    """When removing the record after a failed save also fails, the save's own error is raised (#1163 review)"""
+def test_interrupted_save_keeps_the_file(tmp_path, monkeypatch):
+    """Ctrl-C during a save leaves the existing file as it was"""
     # Arrange
+    path, _ = _saved(tmp_path, "reduced.h5", REFERENCE)
+    content = path.read_bytes()
     reducer, _ = _reducer()
-    monkeypatch.setattr(*_failing("record"))
 
-    def cleanup_fails(self):
-        raise ValueError("cleanup failed")
+    def interrupt(*args, **kwargs):
+        raise KeyboardInterrupt
 
-    monkeypatch.setattr(HidraProjectFile, "clear_reduction_provenance", cleanup_fails)
+    monkeypatch.setattr(HidraWorkspace, "save_wavelength", interrupt)
 
-    # Act / Assert
-    with pytest.raises(OSError, match="injected failure: record"):
-        reducer.save_diffraction_data(str(tmp_path / "reduced.h5"))
+    # Act
+    with pytest.raises(KeyboardInterrupt):
+        reducer.save_diffraction_data(str(path))
+
+    # Assert
+    assert path.read_bytes() == content
 
 
 def _converted_with_repeated_arm_angle():
@@ -817,24 +725,6 @@ def test_non_text_stored_record_still_loads(tmp_path):
     assert not loaded.has_applied_calibration()
 
 
-def test_older_non_text_calibration_still_loads(tmp_path):
-    """An older file (no stored applied record) whose calibration record is not text: the file loads without a
-    calibration rather than failing to load (#1163 review, as R5 for the applied record)"""
-    # Arrange
-    path, _ = _saved(tmp_path, "reduced.h5", REFERENCE)
-    _as_written_before_1141(path)
-    with h5py.File(path, "a") as h5:
-        group = h5["instrument/calibration"]
-        del group["calibration_json"]
-        group.create_dataset("calibration_json", data=np.arange(3))
-
-    # Act
-    loaded = _loaded(path)
-
-    # Assert
-    assert not loaded.has_applied_calibration()
-
-
 def test_rereduction_without_file_saves_nominal_wavelength(tmp_path):
     """Reduced with a calibration file, then again without one: the file saves the nominal wavelength its record
     states, never the earlier file's calibrated one (#1163 review)"""
@@ -867,6 +757,84 @@ def test_wavelength_unlike_the_record_fails_the_save(tmp_path):
     with pytest.raises(RuntimeError, match="wavelength 1.6 A differs"):
         reducer.save_diffraction_data(str(path))
     assert not path.exists()
+
+
+def test_wavelength_per_sub_run_fails_the_save(tmp_path):
+    """A wavelength that is not one number (e.g. the dictionary an NXstress file gives) is refused by name before
+    the file is opened, so an existing file keeps its data (#1163 review, ekapadi D7)"""
+    # Arrange
+    path, _ = _saved(tmp_path, "reduced.h5", REFERENCE)
+    content = path.read_bytes()
+    workspace = NeXusConvertingApp(RUN, MASK).convert()
+    workspace.set_detector_shift(DENEXDetectorShift(0.001, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0))
+    workspace.set_wavelength({int(sub_run): 1.54 for sub_run in workspace.get_sub_runs()}, True)
+    reducer = ReductionApp()
+    reducer.load_hidra_workspace(workspace)
+    reducer.reduce_data(sub_runs=[1], instrument_file=None, calibration_file=None, mask=None, num_bins=256)
+
+    # Act / Assert
+    with pytest.raises(RuntimeError, match="wavelength must be one number, got {1: 1.54"):
+        reducer.save_diffraction_data(str(path))
+    assert path.read_bytes() == content
+
+
+def test_save_replaces_an_existing_file(tmp_path):
+    """A save never adds to a file: a mask reduced with another calibration does not survive beside the new record
+    (#1163 review, ekapadi D1)"""
+    # Arrange - a file holding the mask "wedge", reduced without a calibration file
+    path = tmp_path / "reduced.h5"
+    reducer = ReductionApp()
+    reducer.load_hidra_workspace(NeXusConvertingApp(RUN, MASK).convert())
+    reducer.reduce_data(
+        sub_runs=[1], instrument_file=None, calibration_file=None, mask=None, mask_id="wedge", num_bins=256
+    )
+    reducer.save_diffraction_data(str(path))
+    with h5py.File(path) as h5:
+        assert "wedge" in h5["reduced diffraction data"]
+
+    # Act
+    _saved(tmp_path, "reduced.h5", REFERENCE)
+
+    # Assert
+    with h5py.File(path) as h5:
+        assert "wedge" not in h5["reduced diffraction data"]
+    assert _loaded(path).get_applied_calibration().source is CalibrationSource.FILE
+
+
+def _converted_with_mono_log(index):
+    """HB2B_3510 (mrot -19.4 degrees, Si422) converted with a MonoSetting log holding `index`, as newer runs may."""
+    converter = NeXusConvertingApp(RUN, None)
+    converter._event_wksp.run().addProperty("MonoSetting", index, True)
+    return converter.convert()
+
+
+def test_mono_log_unlike_mrot_fails_the_conversion():
+    """A run whose MonoSetting log and mrot angle name different monochromators is refused, never converted with
+    either one's wavelength (#1163 review, ekapadi D2)"""
+    # Act / Assert - index 5 is Si311
+    with pytest.raises(RuntimeError, match="MonoSetting log says Si311, but its mrot angle -19.* is Si422's"):
+        _converted_with_mono_log(5)
+
+
+def test_mono_log_without_sub_run_1_converts(monkeypatch):
+    """The monochromator comes from the first sub-run measured, which need not be number 1"""
+    # Arrange
+    converter = NeXusConvertingApp(RUN, None)
+    workspace = HidraWorkspace("from_2")
+    workspace.set_sub_runs(np.array([2, 3]))
+    workspace.set_sample_log("mrot", np.array([2, 3]), np.array([-20.0, -20.0]))
+    monkeypatch.setattr(converter, "_hidra_workspace", workspace)
+
+    # Act / Assert
+    assert converter._monosetting() is MonoSetting.Si422
+
+
+def test_mono_log_like_mrot_converts():
+    # Act - index 2 is Si422
+    workspace = _converted_with_mono_log(2)
+
+    # Assert
+    assert workspace.get_wavelength(False, True) == MonoSetting.Si422.wavelength
 
 
 def test_save_after_another_reducer_raises(tmp_path):
@@ -903,7 +871,7 @@ def test_manager_rereduction_clears_the_record():
     assert not workspace.has_applied_calibration()
 
 
-@pytest.mark.parametrize("step", ["_append_sample_logs", "_appended_calibration"])
+@pytest.mark.parametrize("step", ["_append_sample_logs", "_read_applied_calibration"])
 def test_failed_append_leaves_no_record(tmp_path, monkeypatch, step):
     """A combine that fails after appending data, logs included, or while reading the appended file's
     calibration, leaves the combined data with no record, never the first file's (#1163 review)"""

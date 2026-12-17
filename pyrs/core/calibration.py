@@ -35,11 +35,11 @@ from typing import TYPE_CHECKING, Any, Dict, Iterable, Mapping, Optional, Tuple
 
 from pyrs.core.calibration_source import CalibrationSource
 from pyrs.core.calibration_errors import DEFAULT_ERROR, UNKNOWN_ERROR, check_error
+from pyrs.core.calibration_parameters import SHIFT_PARAMETERS
 from pyrs.core.calibration_status import exit_code
 from pyrs.core.detector_model import from_shift, to_shift
-from pyrs.core.instrument_geometry import NO_WORKSPACE_WAVELENGTH, DENEXDetectorShift, HidraSetup
+from pyrs.core.instrument_geometry import DENEXDetectorShift, HidraSetup
 from pyrs.core.monosetting import MonoSetting
-from pyrs.utilities.calibration_file_io import calibration_from_dict
 
 if TYPE_CHECKING:  # pyrs.core.workspaces imports this module
     from pyrs.core.workspaces import HidraWorkspace
@@ -50,22 +50,12 @@ __all__ = [
     "nominal_calibration",
     "reduction_l2",
     "run_monosetting",
-    "stated_l2",
     "DEFAULT_ERROR",
     "UNKNOWN_ERROR",
 ]
 
 
-_PARAMETER_KEYS = (
-    "Shift_x",
-    "Shift_y",
-    "Shift_z",
-    "Rot_x",
-    "Rot_y",
-    "Rot_z",
-    "TTH_0",
-)  # key names in calibration JSON
-_N_PARAMETERS = len(_PARAMETER_KEYS)
+_N_PARAMETERS = len(SHIFT_PARAMETERS)
 
 
 # eq=False: whether two records are the same calibration is decided by their hashes alone
@@ -105,8 +95,7 @@ class AppliedCalibration:
         for name, sequence in (("values", self.values), ("errors", self.errors)):
             if len(sequence) != _N_PARAMETERS:
                 raise ValueError(f"{name} must hold {_N_PARAMETERS} numbers, got {len(sequence)}")
-            # -0.0 and 0.0 are the same number but not the same bytes: hashed as 0.0 (adding 0.0 turns -0.0 into it)
-            object.__setattr__(self, name, tuple(float(number) + 0.0 for number in sequence))
+            object.__setattr__(self, name, tuple(float(number) for number in sequence))
         for value in self.values:
             if not math.isfinite(value):
                 raise ValueError(f"calibration values must be finite, got {self.values}")
@@ -124,7 +113,7 @@ class AppliedCalibration:
             or any(error != DEFAULT_ERROR for error in self.errors + (self.wavelength_error,))
         ):
             raise ValueError(
-                "a calibration with source 'none' must be the nominal one (values 0, errors -1), got "
+                "a calibration with source 'none' must have values 0 and every error -1, got "
                 f"values {self.values}, errors {self.errors}, wavelength error {self.wavelength_error}"
             )
 
@@ -242,7 +231,9 @@ class AppliedCalibration:
         what it is.
         """
         numbers = self.values + self.errors + (self.wavelength, self.wavelength_error, self.l2)
-        packed = struct.pack(f"<{len(numbers)}d", *numbers) + self.mono.name.encode("ascii")
+        # -0.0 and 0.0 are the same number but not the same bytes: adding 0.0 turns -0.0 into 0.0
+        packed = struct.pack(f"<{len(numbers)}d", *(number + 0.0 for number in numbers))
+        packed += self.mono.value.encode("ascii")
         return hashlib.sha256(packed).hexdigest()
 
     def to_dict(self) -> Dict[str, Any]:
@@ -258,7 +249,7 @@ class AppliedCalibration:
             "wavelength": self.wavelength,
             "wavelength_error": self.wavelength_error,
             "l2": self.l2,
-            "mono": self.mono.name,
+            "mono": self.mono.value,
             "source": self.source.value,
             "status": self.status,
             "content_hash": self.content_hash,
@@ -302,90 +293,6 @@ class AppliedCalibration:
             )
         return calibration
 
-    @classmethod
-    def from_reduction_record(
-        cls, record: Mapping[str, Any], *, workspace: "HidraWorkspace", where: str
-    ) -> "AppliedCalibration":
-        """Rebuild the record from a project file's calibration record of #1053, written before #1141 stored it.
-
-        Only what the file states is used (user decisions, 2026-11-25). A record of no calibration file is not
-        rebuilt: its distance is often stated nowhere, so the data must be reduced again.
-
-        Args:
-            record: ``HidraProjectFile.read_reduction_provenance()``.
-            workspace: The workspace the file was loaded into: its sub-runs' `L2` and `mrot` logs, and geometry.
-            where: The file, for the error message.
-
-        Returns:
-            Source ``file``: the stored values, errors, wavelength and status. ``workspace``: the stored values with
-            errors -2 (unknown), and the stored wavelength with error -2, else the nominal one with error -1. Both
-            at the distance the file states (:func:`stated_l2`) and the monochromator of its `mrot` log.
-
-        Raises:
-            ValueError: If the source is missing, not a member (e.g. ``"unknown"``) or ``"none"``, the record holds
-                no usable calibration or wavelength, the file states no distance, or an `mrot` angle matches no
-                monochromator: the calibration cannot be stated.
-            RuntimeError: If the distances the file states differ (:func:`stated_l2`), or its sub-runs have no
-                `mrot` log or use different monochromators (:func:`run_monosetting`).
-        """
-        source = CalibrationSource.from_stored(record.get("source"), where=where)
-        if source is CalibrationSource.NONE:
-            raise ValueError(
-                f"{where}: reduced without a calibration file by a PyRS 3.0 development version, which did not record "
-                "the distance; its calibration is not rebuilt (reduce it again)"
-            )
-        calibration = record.get("calibration")
-        if not isinstance(calibration, dict):
-            raise ValueError(f"{where}: calibration record with source {source.value!r} holds no calibration")
-        sub_runs = workspace.get_sub_runs()
-        l2 = stated_l2(workspace, sub_runs, record=record, where=where)
-        mono = run_monosetting(workspace, sub_runs)
-        if source is CalibrationSource.FILE:
-            try:
-                shift, shift_error, wavelength, wavelength_error, status = calibration_from_dict(calibration, where)
-                wavelength, wavelength_error, status = float(wavelength), float(wavelength_error), exit_code(status)
-            # e.g. no Status, a null value (NaN written as null), or a number too large for a float
-            except (RuntimeError, KeyError, TypeError, ValueError, OverflowError) as unusable:
-                raise ValueError(f"{where}: recorded calibration cannot be read: {unusable!r}") from None
-            return cls.from_shift(
-                shift,
-                shift_error,
-                wavelength=wavelength,
-                wavelength_error=wavelength_error,
-                l2=l2,
-                mono=mono,
-                source=source,
-                status=status,
-            )
-        try:
-            values = tuple(float(calibration[key]) for key in _PARAMETER_KEYS)
-        except (KeyError, TypeError, ValueError, OverflowError) as unusable:
-            raise ValueError(f"{where}: recorded workspace shift cannot be read: {unusable!r}") from None
-        try:
-            stored_wavelength = None if calibration.get("Lambda") is None else float(calibration["Lambda"])
-        except (TypeError, ValueError, OverflowError) as unusable:
-            raise ValueError(f"{where}: recorded workspace wavelength cannot be read: {unusable!r}") from None
-        if stored_wavelength is None or not math.isfinite(stored_wavelength):
-            # no wavelength stored: the nominal one only if the workspace had none, as the record states;
-            # otherwise (it differed between sub-runs, or could not be read) the calibration cannot be stated
-            if record.get("lambda_source") != NO_WORKSPACE_WAVELENGTH:
-                raise ValueError(
-                    f"{where}: the workspace calibration's wavelength was not recorded "
-                    f"({record.get('lambda_source')!r}); its calibration cannot be stated (reduce it again)"
-                )
-            stored_wavelength = None
-        wavelength, wavelength_error = _workspace_wavelength(stored_wavelength, mono)
-        return cls(
-            values=values,
-            errors=(UNKNOWN_ERROR,) * _N_PARAMETERS,
-            wavelength=wavelength,
-            wavelength_error=wavelength_error,
-            l2=float(l2),
-            mono=mono,
-            source=source,
-            status=None,
-        )
-
     def same_calibration_as(self, other: "AppliedCalibration") -> bool:
         """Whether `other` is the same calibration: their content hashes are equal.
 
@@ -399,8 +306,7 @@ class AppliedCalibration:
 
 def _workspace_wavelength(calibrated: Optional[float], mono: MonoSetting) -> Tuple[float, float]:
     """The wavelength and error of a workspace calibration: its calibrated wavelength with error -2 (unknown), or
-    the nominal one with error -1 when the workspace has none. One rule for reduction and for rebuilt records, so
-    the same data never get two hashes."""
+    the nominal one with error -1 when the workspace has none."""
     if calibrated is None:
         return float(mono), DEFAULT_ERROR
     return float(calibrated), UNKNOWN_ERROR
@@ -408,9 +314,10 @@ def _workspace_wavelength(calibrated: Optional[float], mono: MonoSetting) -> Tup
 
 def _stored_mono(name: Any, *, where: str) -> MonoSetting:
     """The monochromator setting a file stored by name; a name that is not a member is refused, naming the file."""
-    if not isinstance(name, str) or name not in MonoSetting.__members__:
-        raise ValueError(f"{where}: unknown monochromator setting {name!r}")
-    return MonoSetting[name]
+    try:
+        return MonoSetting(name)
+    except ValueError:
+        raise ValueError(f"{where}: unknown monochromator setting {name!r}") from None
 
 
 def nominal_calibration(mono: MonoSetting, *, l2: float) -> AppliedCalibration:
@@ -499,40 +406,3 @@ def run_monosetting(workspace: "HidraWorkspace", sub_runs: Iterable[int]) -> Mon
             f"{sorted(str(setting) for setting in settings)}; one run holds one monochromator"
         )
     return settings.pop()
-
-
-def stated_l2(workspace: "HidraWorkspace", sub_runs: Iterable[int], *, record: Mapping[str, Any], where: str) -> float:
-    """The distance a reduction used, from what a project file states: the sub-runs' `L2` log, else the file's
-    instrument geometry, else the geometry in its calibration record (the run's, else the calibration's). Never a
-    default (user decision, 2026-11-25).
-
-    Args:
-        workspace: The workspace the file was loaded into.
-        sub_runs: Its sub-runs.
-        record: The file's calibration record (``read_reduction_provenance()``).
-        where: The file, for the error message.
-
-    Returns:
-        The distance (m).
-
-    Raises:
-        ValueError: If the file states no distance.
-        RuntimeError: As :func:`reduction_l2`, when the distances it states differ.
-    """
-    logged = {workspace.get_l2(sub_run) for sub_run in sub_runs}
-    if None not in logged or workspace.get_instrument_setup() is not None:
-        return reduction_l2(workspace, sub_runs)
-    geometry = record.get("run_geometry") or (record.get("calibration") or {}).get("geometry")
-    if not isinstance(geometry, dict) or "arm_length" not in geometry:
-        raise ValueError(
-            f"{where}: the distance its reduction used is not stated (no L2 log, no instrument geometry, no geometry "
-            "in its calibration record)"
-        )
-    try:
-        arm_length = float(geometry["arm_length"])
-    except (TypeError, ValueError, OverflowError) as unusable:
-        raise ValueError(f"{where}: the distance its calibration record states cannot be read: {unusable!r}") from None
-    distances = sorted({float(value) for value in logged if value is not None} | {arm_length})
-    if len(distances) != 1:
-        raise RuntimeError(f"{where}: the distances it states differ: {distances}")
-    return distances[0]

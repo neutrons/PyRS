@@ -76,5 +76,16 @@ def test_si511_is_not_si333():
     assert set(MonoSetting.__members__) == {setting.name for setting in MonoSetting}  # no member is an alias
 
 
+@pytest.mark.parametrize("name", list(EARLIER_RANGES))
+def test_value_is_the_stored_name(name):
+    """Files store the value and the calibration hash includes it: it is the setting's name, also when formatted"""
+    # Act
+    setting = MonoSetting(name)
+
+    # Assert
+    assert setting.value == setting.name == f"{setting}" == name
+    assert float(setting) == setting.wavelength > 1.0  # float() gives the wavelength, not the parsed text
+
+
 if __name__ == "__main__":
     pytest.main([__file__])

@@ -28,11 +28,19 @@ def test_exit_code_fraction_raises():
 
 @pytest.mark.parametrize(
     "status, error",
-    [(None, TypeError), ("1.7", ValueError), (json.loads("1e309"), OverflowError)],
-    ids=["none", "fractional-text", "infinite"],
+    [(None, TypeError), ("1.7", ValueError), (json.loads("1e309"), OverflowError), (True, TypeError)],
+    ids=["none", "fractional-text", "infinite", "bool"],
 )
 def test_exit_code_not_a_number_raises(status, error):
-    """A status that is no number at all raises as int() does"""
+    """A status that is no number at all is refused, also a bool, which int() would take as 0 or 1"""
     # Act / Assert
     with pytest.raises(error):
+        exit_code(status)
+
+
+@pytest.mark.parametrize("status", [-2, 5, 99])
+def test_exit_code_out_of_range_raises(status):
+    """Only -1 to 4 are written: any other code is a damaged status, not a refinement (#1163 review)"""
+    # Act / Assert
+    with pytest.raises(ValueError, match=f"calibration status must be from -1 to 4, got {status}"):
         exit_code(status)

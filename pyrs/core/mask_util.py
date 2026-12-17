@@ -2,6 +2,7 @@
 import numpy as np
 import h5py
 from pyrs.utilities import checkdatatypes
+from pyrs.utilities.atomic_file import replace_file
 from pyrs.utilities.convertdatatypes import to_float, to_int
 from typing import Optional
 
@@ -128,14 +129,12 @@ def save_mantid_mask(mask_vec, h5_name: str, two_theta: float, note: Optional[st
     if note is not None:
         checkdatatypes.check_string_variable("Mask note", note, None)
 
-    # create file
-    mask_file = h5py.File(h5_name, "w")
-    # add data set
-    mask_data_set = mask_file.create_dataset("mask", data=mask_vec)
-    # add attributes
-    if two_theta:
-        mask_data_set.attrs["2theta"] = two_theta  # '{}'.format(two_theta)
-    if note:
-        mask_data_set.attrs["note"] = note
-    # close file
-    mask_file.close()
+    def write(temporary: str) -> None:
+        with h5py.File(temporary, "w") as mask_file:
+            mask_data_set = mask_file.create_dataset("mask", data=mask_vec)
+            if two_theta:
+                mask_data_set.attrs["2theta"] = two_theta  # '{}'.format(two_theta)
+            if note:
+                mask_data_set.attrs["note"] = note
+
+    replace_file(h5_name, write)

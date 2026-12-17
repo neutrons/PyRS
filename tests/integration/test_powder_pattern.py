@@ -9,7 +9,7 @@ from pyrs.core.workspaces import HidraWorkspace
 from pyrs.core.reduce_hb2b_pyrs import ResidualStressInstrument
 from pyrs.core.instrument_geometry import DENEXDetectorGeometry
 from pyrs.core.reduction_manager import HB2BReductionManager
-from pyrs.core.calibration import nominal_calibration, reduction_l2
+from pyrs.core.calibration import CalibrationSource, nominal_calibration, reduction_l2
 from pyrs.core.monosetting import MonoSetting
 from pyrs.core.nexus_conversion import NeXusConvertingApp
 import pytest
@@ -262,6 +262,50 @@ def test_powder_pattern_service(project_file_name, mask_file_name, gold_file):
         np.testing.assert_allclose(pattern[1], gold_data_i[1], rtol=1e-8, equal_nan=True)
 
     # END-FOR
+
+
+def _loaded_1017(load_raw_counts):
+    """tests/data/HB2B_1017.h5 as a workspace."""
+    project = HidraProjectFile("tests/data/HB2B_1017.h5", HidraProjectFileMode.READONLY)
+    workspace = HidraWorkspace("HB2B_1017")
+    try:
+        workspace.load_hidra_project(project, load_raw_counts=load_raw_counts, load_reduced_diffraction=False)
+    finally:
+        project.close()
+    return workspace
+
+
+def test_hb2b_1017_record_source_is_none():
+    """The hash does not include the source, so it is checked on its own: no calibration file was applied"""
+    # Act
+    applied = _loaded_1017(load_raw_counts=False).get_applied_calibration()
+
+    # Assert
+    assert applied.source is CalibrationSource.NONE
+
+
+def test_hb2b_1017_counts_match_raw():
+    """Sub-run 3's raw counts in the committed file are the raw run's, pixel for pixel (#1163 review, ekapadi R4)"""
+    # Arrange
+    raw = NeXusConvertingApp("tests/data/HB2B_1017.nxs.h5", None).convert()
+
+    # Act
+    stored = _loaded_1017(load_raw_counts=True)
+
+    # Assert
+    assert raw.get_detector_counts(3).sum() > 0
+    np.testing.assert_array_equal(stored.get_detector_counts(3), raw.get_detector_counts(3))
+
+
+def test_hb2b_1017_gold_centred_on_arm_angles():
+    """Each gold pattern covers the detector around its sub-run's raw arm angle (70, 80, 97.5 degrees): the file it
+    replaced was centred on averaged angles up to 13 degrees away (#1148)"""
+    # Act
+    with h5py.File("tests/data/HB2B_1017_NoMask_Gold.h5") as gold:
+        centres = [(gold[name]["x"][()].min() + gold[name]["x"][()].max()) / 2 for name in ("1", "2", "3")]
+
+    # Assert
+    np.testing.assert_allclose(centres, [70.0, 80.0, 97.5], atol=1.0)
 
 
 def test_hb2b_1017_project_file_states_its_run():

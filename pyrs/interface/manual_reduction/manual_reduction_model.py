@@ -13,9 +13,12 @@ signal plumbing expected of an MVP model, so the engine stays UI-agnostic and th
 existing public API is untouched.
 """
 
+from typing import List
+
 from qtpy.QtCore import QObject, Signal  # type:ignore
 
 from pyrs.interface.manual_reduction.pyrs_api import ReductionController
+from pyrs.utilities.calibration_file_io import undetermined_errors
 
 
 def parse_run_numbers(text):
@@ -171,6 +174,11 @@ class ManualReductionModel(QObject):
             self.set_current_run(labels[0])
 
         return labels
+
+    @staticmethod
+    def undetermined_calibration_errors(calibration_file: str) -> List[str]:
+        """The parameters of ``calibration_file`` whose error is not finite, for the user to accept as unknown."""
+        return undetermined_errors(calibration_file)
 
     def set_current_run(self, label):
         """Make the reduced workspace for ``label`` the current workspace."""
