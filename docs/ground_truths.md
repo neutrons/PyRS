@@ -3993,3 +3993,17 @@ Checks before replacing:
 The run holds one diffraction peak, in sub-run 1 only (67.94° now, 81.20° before: exactly the arm-angle correction).
 No two sub-runs share a peak, so the overlap cannot be cross-checked. The never-collected `in_develop_test_fit_2peaks`,
 whose peak windows assumed the old angles, was removed. The other stress/strain test files remain #1148's.
+
+## The tutorial files in `example/` were rebuilt with a calibration record (2026-12-22, #1148)
+
+- `HB2B_2246/2247/2251.h5` (IPTS-27771, aluminium standard bar) recorded no calibration, so stress/strain analysis
+  refused them (#1141) although the user tutorial loads them. `tests/scripts/make_example_data.py` rebuilds them from
+  the raw runs with `example/HB2B_Si331_2021-07-01T00-28.json` (λ = 1.7232654 Å; the old files stored 1.7232506 Å),
+  the old detector mask, 720 bins and the old d-references. They now hold the detector geometry too.
+- `peak0` (87-92.5°) against the old files: median centre shift -0.0022° to -0.0031°, standard deviation at most 0.010°,
+  median FWHM 0.007-0.009° narrower; sample positions identical.
+- With the tutorial's d0 = 1.2215 Å, E = 174 GPa and ν = 0.3, median strain rose by about 22-37 µε and median stress
+  by 13-16 MPa (26/29/31 to 40/43/47 MPa for 11/22/33). The sign and size agree with the centre shift (about 23 µε)
+  plus the wavelength difference (8.5 µε).
+- `peak1` of run 2246 (92.5-97°) does **not** reproduce point by point: median shift +0.011°, standard deviation
+  0.57°. Other windows from 93-96° to 93-97° scatter as much. The tutorial does not use it.
