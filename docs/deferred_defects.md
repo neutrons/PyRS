@@ -231,6 +231,3 @@ without renumbering.
 - **DD-40**, 2026-12-22: a converted project file stores the `start_time` log as the year read as a number (`b'2021.0'`)
   instead of the timestamp; files reduced in 2020 hold the ISO timestamp. `start_time` is in `DEFAULT_KEEP_LOGS`
   (`pyrs/core/nexus_conversion.py`); the cause was not traced. Also in the regenerated `HB2B_1017.h5`. Found in #1148.
-- **DD-41**, 2026-12-22: `HidraProjectFile.write_peak_parameters` cannot overwrite a peak read back from the same file
-  with `read_peak_parameters`: a single stored `d reference` is read as one value per sub-run, and writing it into the
-  existing dataset of shape (1,) raises `TypeError` (`pyrs/projectfile/file_object.py`). Found in #1148.

@@ -102,7 +102,7 @@ def force_balance_d0(fits: list[PeakCollection]) -> float:
 def write_peaks(path: Path, *, peaks: dict[str, PeakCollection], d0: float) -> None:
     """Write the fitted peaks, with `d0` as the d-reference of `peak0`.
 
-    The d-reference is set before the first write: a peak read back from a file cannot be written over itself (DD-41).
+    The d-reference is set before the first write: a peak read back from a file cannot be written over itself.
     """
     peaks["peak0"].set_d_reference(d0)
 
