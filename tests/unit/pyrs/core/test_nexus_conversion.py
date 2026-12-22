@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 import os
 
+from mantid.api import Run
 from pyrs.core.nexus_conversion import Splitter, NeXusConvertingApp
 from pyrs.dataobjects.constants import HidraConstants
 
@@ -121,3 +122,26 @@ def test_mask_workspace_named_from_file_name(tmp_path, monkeypatch, mask_dir_nam
 
     # Assert
     assert load_mask_calls[0]["OutputWorkspace"] == "HB2B_Mask_12-18-19"
+
+
+@pytest.mark.parametrize(
+    "name, text",
+    [
+        ("start_time", "2021-07-08T16:13:56.201249016"),
+        ("run_title", "3x3x3 GV 2D Map - LD"),
+        ("experiment_identifier", "IPTS-27771"),
+    ],
+)
+def test_split_property_keeps_whole_text_log(name, text):
+    """A text log that starts with a digit is not read as that number (DD-40)"""
+    # Arrange
+    run = Run()
+    run.addProperty(name, text, True)
+    converter = NeXusConvertingApp.__new__(NeXusConvertingApp)
+    converter._splitter = None
+
+    # Act
+    values = converter._NeXusConvertingApp__split_property(run, name, 2)
+
+    # Assert
+    assert list(values) == [text.encode("utf-8")] * 2

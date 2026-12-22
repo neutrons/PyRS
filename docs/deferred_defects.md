@@ -228,6 +228,7 @@ without renumbering.
 - **DD-39**, 2026-12-17: `PyRsCore.save_peak_fit_result` (`pyrs/core/pyrscore.py`) raises `AttributeError` on every call:
   it reads `_peak_fit_engine` or `_peak_fitting_dict`, which nothing sets. No PyRS tool calls it (the peak-fitting
   window saves through `PeakFittingModel.save_fit_result`). Found while testing failed saves for #1163.
-- **DD-40**, 2026-12-22: a converted project file stores the `start_time` log as the year read as a number (`b'2021.0'`)
-  instead of the timestamp; files reduced in 2020 hold the ISO timestamp. `start_time` is in `DEFAULT_KEEP_LOGS`
-  (`pyrs/core/nexus_conversion.py`); the cause was not traced. Also in the regenerated `HB2B_1017.h5`. Found in #1148.
+- **DD-40**, 2026-12-22: a converted project file stored a text log that starts with a digit as that number:
+  `start_time` and `end_time` as the year (`b'2021.0'`), `run_title` "3x3x3 ..." as `b'3.0'`. `__split_property`
+  (`pyrs/core/nexus_conversion.py`) asked Mantid for the text as a single number. Also in the regenerated
+  `HB2B_1017.h5`. Found in #1148. **Fixed 2026-12-22** (#1148): a text log is now copied as it is.

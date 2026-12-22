@@ -4008,3 +4008,11 @@ whose peak windows assumed the old angles, was removed. The other stress/strain 
   1.22168 without the two outer rings of points. With it, E = 174 GPa and ν = 0.3, median stress is 1, 4 and 8 MPa.
 - `peak1` of run 2246 (92.5-97°) does **not** reproduce point by point: median shift +0.011°, standard deviation
   0.57°. Other windows from 93-96° to 93-97° scatter as much. The tutorial does not use it.
+
+## Mantid reads a text log as a number from its leading digits (2026-12-22, #1148)
+
+- `Run.getPropertyAsSingleValue` on a text log that starts with a digit returns that number without an error
+  (`'2021-07-08T...'` gives 2021.0, `'3x3x3 ...'` gives 3.0). Converted files therefore held the year as `start_time`
+  and `end_time`, and lost such run titles (DD-40). `__split_property` now copies a text log as it is. On run 2246 no
+  numeric log and no other text log changed. Project files converted before this fix still hold the wrong values,
+  including `tests/data/HB2B_1017.h5`.
