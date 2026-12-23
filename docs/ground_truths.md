@@ -3382,6 +3382,102 @@ Found while testing; all four are fixed, see the next section ([deferred_defects
   longer returns a stale result.
 
 Tests: `tests/unit/pyrs/core/test_polefigurecalculator.py`. Each new test fails without its fix.
+
+## Path-length-corrected pole figures: conventions and approved parameters (2026-11-25)
+
+`pyrs.pole_figures` corrects HB-2B pole figures for the beam path through the sample. The sample shape is a
+closed STL mesh. The core is a port of an earlier HB-2B pole-figure script, called "the reference script" in
+the core docstrings and "PF" in the tests. The integration tests in
+`tests/integration/test_pole_figures_parity.py` check the port against its outputs for a slab measured on HB-2B
+(`tests/data/pole_figures/reference/`).
+
+**Frames and angles.**
+- The sample frame is the STL frame, with axes vx, vy and vz. `gauge_center_mm` is the rotation point.
+- In the cradle frame, eₓ is the vertical φ axis at χ = 0. The incident beam is `ki = (0, s·cos ω, −sin ω)`
+  and the diffracted beam is `kf = (0, s·cos(2θ−ω), sin(2θ−ω))`. `s` is ±1 and sets the side the beam comes
+  from.
+- The sample turns as `R(χ, φ) = R_y(χ) · R_x(φ) · M0`. `M0` is the mount matrix, the identity by default.
+  The pole is `h = Rᵀ q̂`.
+- With ω = θ, the φ axis is perpendicular to Q at χ = 0 and lies along Q at χ = 90°. At χ = 90° every φ
+  measures the same pole. The owner (HB-2B instrument scientist) checked this against the cradle camera.
+
+**Relation to `PoleFigureCalculator` (#411).** The two give the same pole once χ and the axes are mapped:
+- χ_PyRS = 90° − χ_HB-2B.
+- PyRS (x, y, normal) = (vy, vz, −vx). PyRS's "sample normal" is the φ axis.
+
+Checked at 2θ/ω = 90/45, 105/52.5, 57/28.5, 90/40 and 105/60, over χ 0–90° and φ 0–345°. The largest
+difference is 2e-8. So `rotate_project_q` puts φ along Q at χ = 0 (He's convention), and the HB-2B cradle
+puts it along Q at χ = 90°. See DD-37 for what this means for the texture window.
+
+**Attenuation.**
+- μ = Σ nᵢ (σ_s,i + σ_a,i · λ / 1.798 Å). σ_s is the bound scattering cross section (coherent + incoherent)
+  and σ_a the 2200 m/s absorption cross section, from Sears (1992).
+- σ_s is taken as constant. This is the free-atom approximation, with no Bragg edges and no wavelength
+  dependence of the scattering.
+- The unit tests check μ for Fe, Ni and Al by hand from the published cross sections. For example, Fe at
+  1.54 Å gives 0.1173 /mm.
+- Deuterium (D) uses the table's 2H row.
+- The intensity factor is F = V · ⟨inside · exp(−μ(L_in + L_out))⟩, averaged over Monte Carlo points in
+  the gauge parallelepiped. The correction is F(0,0)/F.
+
+**Empirical parameters, approved by the owner (2026-11-25).** Each is a named constant or a function
+argument with a default, and the user can change the ones that matter. They come from the reference script
+unless marked new. The last column names each one in `pyrs.pole_figures.core` as module.name.
+
+| Parameter | Value | Effect | Name in code |
+|---|---|---|---|
+| Correction cutoff | 3.0 | points with a larger correction are ignored | `correction.DEFAULT_CUTOFF` |
+| Central half width | ±5° of the arm 2θ | which peaks are used | `peaks.CENTRAL_HALF_WIDTH_DEG` |
+| Integration window | ±1.5 FWHM | net counts above a straight background | `peaks.WINDOW_FWHM` |
+| Edge margin | peak at least 0.5° inside the detector | which peaks are used | `peaks.EDGE_MARGIN_DEG` |
+| `find_peak` | search ±1.0°, background 1.2–3.0°, centroid ±1.2° | peak position and FWHM | `peaks.SEARCH_HALF_WIDTH_DEG`, `peaks.FIND_BACKGROUND_OUTER_DEG`, `peaks.CENTROID_HALF_WIDTH_DEG` |
+| Background band | half width + 0.3° to + 2.5° | background level | `peaks.BACKGROUND_GAP_DEG`, `peaks.BACKGROUND_OUTER_DEG` |
+| Pseudo-Voigt fit (`method="fit"`) | span half + 2.5°, center ±1°, FWHM 0.3–3×, mixing 0–1 (start 0.5), at most 20,000 calls | fitted rate | `peaks.FIT_MARGIN_DEG`, `peaks.FIT_CENTER_SHIFT_DEG`, `peaks.FIT_FWHM_RANGE`, `peaks.FIT_MIXING_START`, `peaks.FIT_MAX_EVALUATIONS` |
+| Live sub-run | last sub-run of 1000 s or more dropped | sub-runs used | `runs.LIVE_PLACEHOLDER_S` |
+| Short sub-run | under 10 % of the median count time dropped | sub-runs used | `runs.SHORT_FRACTION` |
+| χ, φ rounding | 0.01° | ≤ 0.005° | `polefig.ANGLE_DECIMALS` |
+| Monte Carlo | 40,000 points (runs), 20,000 (prediction), seed 3 | noise only | `gauge.DEFAULT_MC_POINTS`, `gauge.PREDICTION_MC_POINTS`, `gauge.MC_SEED` |
+| Allowed 2θ (new) | 50–120° | reflections offered | `hb2b.TWO_THETA_MIN`, `hb2b.TWO_THETA_MAX` |
+| Extinct reflection (new) | \|F\|² < 1e-6 · Σ\|b\|² | reflection list | `reflections.EXTINCTION_REL` |
+| Free φ at χ 90 (new, option, off) | φ axis within 0.1° of Q, ties within 1 %, lowest φ wins | planned φ | `prediction.FREE_PHI_TOL_DEG`, `prediction.TIE_REL` |
+| Equal spacing (new, option, off) | ring step = divisor of 360 nearest φ_step / cos χ | grid | `grid.Grid(equal_spacing=...)`, `grid.PHI_DIVISORS` |
+| Combine scale (option, default none) | median(reference) / median(run) | merged runs | `combine.combine(scale=...)` |
+| 2θ axis per sub-run (new, 2026-12-22) | rows agree to 0.1 of a bin | run refused above | `runs.TWO_THETA_ROW_TOL_BINS` |
+
+The fit uses PyRS's pseudo_voigt with a straight background. Its mixing is the Gaussian fraction, as in PyRS
+and Mantid. The rows of the sub-runs' 2θ axes must agree to 0.1 of a bin, or the run is refused. The owner
+chose this on 2026-12-22.
+
+Some checks only flag a run and do not change results. They flag a weak peak below net/σ = 5
+(`peaks.WEAK_PEAK_SIGMA`), an FWHM under 2 bins (`peaks.MIN_FWHM_BINS`) and peaks closer than 1.5 FWHM
+(`peaks.WINDOW_FWHM`). They also flag a density outside 0.5–25 g/cm³ (`phase.DENSITY_RANGE_G_CM3`) and a
+mesh size outside 1–1000 mm (`stl_mesh.MESH_SIZE_RANGE_MM`). A run is flagged when ω or the arm moves more
+than 0.01° during it (`runs.MOTOR_TOL_DEG`).
+
+A peak window that has lost 2θ bins is refused (`peaks.check_window_bins`). A step between kept bins above
+1.5 median steps marks a gap (`peaks.GAP_STEP_FACTOR`).
+
+**The cradle in Mantid's terms.** With the reference mount conventions, the HB-2B cradle is Mantid's Eulerian
+cradle. In SetGoniometer it is omega about (0, 1, 0), chi about (0, 0, 1) and phi about (0, 1, 0). The lab has
+the beam along +z, +y up and the arm in +x. Mantid's sample axes map to (vx, vy, vz) by a fixed rotation.
+`test_pole_figures_mantid_checks.py` checks the poles against SetGoniometer and
+CreatePoleFigureTableWorkspace, the reflections against CrystalStructure, and the attenuation against
+MonteCarloAbsorption. The attenuation check fixes the sense of chi. A corrected NXstress chain for HB-2B
+(DD-37) could use these axes.
+
+**Reading runs.** `run_file.read_run_file` reads through `HidraProjectFile`, with every path and log name
+from `HidraConstants`. PyRS's rules apply. Every log holds one value per sub-run, the sub-runs increase, and
+text logs are UTF-8. On runs 6494 to 6497 it gives the same values as reading the file with h5py.
+
+**Uncertainties.** σ is the Poisson error of `main`. The window method sums it with the background line's
+error. The fit method takes it from the fit. The stored `main_var` is not used. In runs 6494 to 6497 it is
+about 36 to 40 in nearly every bin, whatever `main` is. The scatter of the background about a fitted line
+matches √`main` to within 8 to 24%. The maintainers are asked what `main_var` holds.
+
+Tests: unit in `tests/unit/pyrs/pole_figures/`, integration in `tests/integration/test_pole_figures_*.py`.
+A 13-sub-run subset of one reduced run (`tests/data/pole_figures/hb2b/`) runs in CI. The full-run tests skip
+unless `HIDRA_PF_TEST_DATA` points to the folder that holds the full reduced runs HB2B_6494 to HB2B_6497.
+
 ## Calibration drivers in the package; one shared ring calibration for the unit tier (2026-11-18, #1101)
 
 **Drivers moved into the package** (user decision): `scripts/pyrs_pixel_calibration.py` and
