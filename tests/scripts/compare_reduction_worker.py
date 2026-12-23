@@ -38,7 +38,7 @@ def main(
 ) -> None:
     """Reduce one raw run to a project file, as autoreduction does (``reduce_hidra_workflow``)."""
     imported = Path(pyrs.__file__).resolve()
-    if not imported.is_relative_to(source_root.resolve()):
+    if not imported.is_relative_to(source_root.resolve() / "pyrs"):
         raise click.ClickException(f"imported {imported}, not the pyrs of {source_root}")
     click.echo(f"pyrs imported from {imported}")
 

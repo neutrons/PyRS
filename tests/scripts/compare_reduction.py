@@ -46,6 +46,8 @@ LOGS = "raw data/logs/"
 SUB_RUNS = LOGS + "sub-runs"
 TWO_THETA = REDUCED + "2theta"
 TEXT_LIMIT = 200
+ARCHIVE = Path("/HFIR")
+NAN_NOTE = "NaN on one side only at "
 
 
 class Category(str, Enum):
@@ -65,6 +67,7 @@ class Status(str, Enum):
     ONLY_NEW = "only_new"
     SHAPE_MISMATCH = "shape_mismatch"
     TYPE_MISMATCH = "type_mismatch"
+    SUB_RUNS_DIFFER = "sub_runs_differ"  # no value differs among what was compared, but not every sub-run was
 
 
 @dataclass(frozen=True)
@@ -116,13 +119,16 @@ def categorize(name: str) -> Category:
 
 
 def read_project_file(file_name: Path) -> Dict[str, np.ndarray]:
-    """Every dataset and attribute of an HDF5 file, with strings decoded.
+    """Every dataset, attribute, empty group and link of an HDF5 file, with strings decoded.
+
+    Links are reported by their target and not followed.
 
     Args:
         file_name: the project file.
 
     Returns:
-        dict: ``path`` for a dataset and ``path@attribute`` for an attribute, to its value.
+        dict: ``path`` for a dataset or a soft or external link, ``path/`` for an empty group and
+        ``path@attribute`` for an attribute, to its value.
     """
     items: Dict[str, np.ndarray] = {}
 
@@ -133,16 +139,27 @@ def read_project_file(file_name: Path) -> Dict[str, np.ndarray]:
             return np.array(text, dtype=str).reshape(array.shape)
         return array
 
-    def visit(name: str, node: h5py.HLObject) -> None:
-        for key, value in node.attrs.items():
-            items[f"{name}@{key}"] = decode(value)
-        if isinstance(node, h5py.Dataset):
-            items[name] = decode(node[()])
+    def walk(group: h5py.Group, prefix: str) -> None:
+        for key, value in group.attrs.items():
+            items[f"{prefix.rstrip('/')}@{key}"] = decode(value)
+        for key in group:
+            name = prefix + key
+            link = group.get(key, getlink=True)
+            if isinstance(link, h5py.SoftLink):
+                items[name] = np.array(f"soft link -> {link.path}")
+            elif isinstance(link, h5py.ExternalLink):
+                items[name] = np.array(f"external link -> {link.filename}:{link.path}")
+            elif isinstance(group[key], h5py.Group):
+                if len(group[key]) == 0:
+                    items[name + "/"] = np.array("empty group")
+                walk(group[key], name + "/")
+            else:
+                for attribute, value in group[key].attrs.items():
+                    items[f"{name}@{attribute}"] = decode(value)
+                items[name] = decode(group[key][()])
 
     with h5py.File(file_name, "r") as handle:
-        for key, value in handle.attrs.items():
-            items[f"@{key}"] = decode(value)
-        handle.visititems(visit)
+        walk(handle, "")
     return items
 
 
@@ -197,7 +214,7 @@ def compare_arrays(
             relative = absolute / np.maximum(np.abs(a), np.abs(b))
         n_nan = int(np.count_nonzero(different & (np.isnan(a) | np.isnan(b))))
         if n_nan:
-            note = "; ".join(filter(None, [note, f"NaN on one side only at {n_nan} elements"]))
+            note = "; ".join(filter(None, [note, f"{NAN_NOTE}{n_nan} elements"]))
         if not np.all(np.isnan(absolute)):
             position = tuple(int(i) for i in np.unravel_index(np.nanargmax(absolute), absolute.shape))
             max_abs = float(absolute[position])
@@ -234,6 +251,26 @@ def _per_sub_run(name: str, value: np.ndarray, axis: np.ndarray) -> bool:
     return "@" not in name and name.startswith((LOGS, REDUCED)) and value.ndim >= 1 and len(value) == len(axis)
 
 
+def _describe_axis_difference(old_axis: np.ndarray, new_axis: np.ndarray) -> str:
+    """Which sub-runs the sides do not share; empty if the axes are equal."""
+    if np.array_equal(old_axis, new_axis):
+        return ""
+    only_old = np.setdiff1d(old_axis, new_axis).tolist()
+    only_new = np.setdiff1d(new_axis, old_axis).tolist()
+    if not (only_old or only_new):
+        return "sub-run order differs"
+    sides = [f"only in {side}: {missing}" for side, missing in (("old", only_old), ("new", only_new)) if missing]
+    return "sub-runs " + ", ".join(sides)
+
+
+def _flag_sub_runs(row: Row, difference: str) -> Row:
+    """Add the sub-run axes' difference to a row, which then cannot read ``identical``."""
+    if not difference:
+        return row
+    status = Status.SUB_RUNS_DIFFER if row.status is Status.IDENTICAL else row.status
+    return replace(row, status=status, note="; ".join(filter(None, [row.note, difference])))
+
+
 def _compare_pattern(
     name: str,
     *,
@@ -245,6 +282,8 @@ def _compare_pattern(
 ) -> List[Row]:
     """One row per sub-run of a reduced dataset, matching the sides by sub-run number."""
     rows = []
+    if not (old_axis.size or new_axis.size):
+        return [Row(categorize(name), name, Status.SUB_RUNS_DIFFER, note="no sub-runs: nothing compared")]
     for sub_run in np.union1d(old_axis, new_axis):
         i, j = np.flatnonzero(old_axis == sub_run), np.flatnonzero(new_axis == sub_run)
         if not (i.size and j.size):
@@ -267,6 +306,8 @@ def compare_items(old: Mapping[str, np.ndarray], new: Mapping[str, np.ndarray]) 
     """Compare the contents of two reduced project files.
 
     Sub-run dependent datasets are matched by sub-run number, so a missing sub-run does not shift the others.
+    If the sub-run axes differ, or there is no sub-run to compare, no log or whole reduced dataset reads
+    ``identical``.
     Attributes are reported only when they differ.
 
     Args:
@@ -281,6 +322,8 @@ def compare_items(old: Mapping[str, np.ndarray], new: Mapping[str, np.ndarray]) 
     """
     old_axis, new_axis = _sub_run_axis(old, "old"), _sub_run_axis(new, "new")
     _, old_index, new_index = np.intersect1d(old_axis, new_axis, return_indices=True)
+
+    difference = _describe_axis_difference(old_axis, new_axis)
 
     rows: List[Row] = []
     for name in sorted(set(old) | set(new)):
@@ -298,24 +341,37 @@ def compare_items(old: Mapping[str, np.ndarray], new: Mapping[str, np.ndarray]) 
                     name, old=a, new=b, old_two_theta=old.get(TWO_THETA), old_axis=old_axis, new_axis=new_axis
                 )
             )
-        elif per_sub_run and categorize(name) is not Category.SUB_RUNS:
-            row = compare_arrays(name, a[old_index], b[new_index], sub_runs=old_axis[old_index])
-            if not np.array_equal(old_axis, new_axis):
-                note = "; ".join(filter(None, [row.note, f"{len(old_index)} common sub-runs compared"]))
-                row = replace(row, note=note)
-            rows.append(row)
+        elif categorize(name) is Category.SUB_RUNS and "@" not in name:
+            rows.append(_flag_sub_runs(compare_arrays(name, a, b), difference))
         else:
-            row = compare_arrays(name, a, b)
+            sub_run_data = "@" not in name and name.startswith((LOGS, REDUCED)) and max(a.ndim, b.ndim) >= 1
+            if per_sub_run:
+                row = compare_arrays(name, a[old_index], b[new_index], sub_runs=old_axis[old_index])
+            else:
+                row = compare_arrays(name, a, b)
+            if sub_run_data:
+                row = _flag_sub_runs(row, difference)
+                if per_sub_run and not old_index.size:
+                    row = replace(
+                        row, status=Status.SUB_RUNS_DIFFER, note=f"{difference or 'no sub-runs'}: nothing compared"
+                    )
             if "@" not in name or row.status is not Status.IDENTICAL:
                 rows.append(row)
     return rows
+
+
+def _size_rank(row: Row) -> float:
+    if row.status is Status.SUB_RUNS_DIFFER:  # no value differs: must not push out rows where one does
+        return -1.0
+    return float("inf") if row.max_abs_diff is None else row.max_abs_diff
 
 
 def largest_differences(rows: Sequence[Row], *, top: int) -> List[Row]:
     """The rows that are not identical, at most ``top`` per category.
 
     Within a category, rows without a numeric size (missing, mismatched, text) come first, so that they are
-    never pushed out by numeric ones; the rest are ordered by the largest absolute difference.
+    never pushed out by numeric ones; then by the largest absolute difference; rows that differ only in
+    which sub-runs were compared come last.
 
     Args:
         rows: all compared rows.
@@ -327,7 +383,7 @@ def largest_differences(rows: Sequence[Row], *, top: int) -> List[Row]:
     kept: List[Row] = []
     for category in Category:
         different = [r for r in rows if r.category is category and r.status is not Status.IDENTICAL]
-        different.sort(key=lambda r: float("inf") if r.max_abs_diff is None else r.max_abs_diff, reverse=True)
+        different.sort(key=_size_rank, reverse=True)
         kept.extend(different[:top])
     return kept
 
@@ -374,6 +430,14 @@ def summarize(rows: Sequence[Row]) -> str:
         others = sorted({f"{r.name} [{r.status.value}]" for r in different if r.max_abs_diff is None})
         if others:
             lines.append("    without a numeric size: " + ", ".join(others))
+        nan_counts: Dict[str, int] = {}
+        for r in different:
+            if NAN_NOTE in r.note:
+                count = int(r.note.split(NAN_NOTE)[1].split()[0])
+                nan_counts[r.name] = nan_counts.get(r.name, 0) + count
+        lines.extend(f"    {NAN_NOTE}{count} elements of {name}" for name, count in nan_counts.items())
+        if category is Category.SUB_RUNS:
+            lines.extend(f"    {r.note}" for r in different if r.note)
     return "\n".join(lines)
 
 
@@ -435,7 +499,13 @@ def reduce_side(
         command += ["--mask", str(mask)]
     if vanadium is not None:
         command += ["--vanadium", str(vanadium)]
-    environment = dict(os.environ, PYTHONPATH=str(source_root), MPLBACKEND="Agg", QT_QPA_PLATFORM="offscreen")
+    environment = dict(
+        os.environ,
+        PYTHONPATH=str(source_root),
+        PYTHONDONTWRITEBYTECODE="1",  # the source tree may be somewhere that must not be written
+        MPLBACKEND="Agg",
+        QT_QPA_PLATFORM="offscreen",
+    )
     result = subprocess.run(command, cwd=output_dir, env=environment)
     if result.returncode != 0 or not output.exists():
         raise RuntimeError(f"reduction with {source_root} failed with exit code {result.returncode}")
@@ -467,11 +537,16 @@ def main(
     top: int,
 ) -> None:
     """Reduce RUN with 2.x and with next, and report every difference."""
+    archives = (ARCHIVE, ARCHIVE.resolve())
+    if any(path.is_relative_to(a) for path in (Path(os.path.abspath(work_dir)), work_dir.resolve()) for a in archives):
+        raise click.BadParameter(f"{ARCHIVE} is read-only, got {work_dir}", param_hint="--work-dir")
     work_dir = work_dir.resolve()
-    if work_dir.is_relative_to("/HFIR"):
-        raise click.BadParameter(f"/HFIR is read-only, got {work_dir}", param_hint="--work-dir")
     run_name = run_file.name.split(".")[0]
     run_dir = work_dir / run_name
+    table = run_dir / f"{run_name}_comparison.csv"
+    largest = run_dir / f"{run_name}_largest.csv"
+    for stale in (table, largest):  # a failed rerun must not leave an earlier run's tables
+        stale.unlink(missing_ok=True)
 
     outputs = []
     for side, ref, source in (("old", old_ref, old_source), ("new", new_ref, new_source)):
@@ -493,8 +568,6 @@ def main(
         )
 
     rows = compare_items(read_project_file(outputs[0]), read_project_file(outputs[1]))
-    table = run_dir / f"{run_name}_comparison.csv"
-    largest = run_dir / f"{run_name}_largest.csv"
     write_csv(table, rows)
     write_csv(largest, largest_differences(rows, top=top))
     click.echo(summarize(rows))
