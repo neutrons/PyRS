@@ -108,7 +108,7 @@ def test_add_files_bad_file_reported(window: MainWindow, tmp_path: Path) -> None
     errors = window.data.add_files([bad])
 
     # Assert
-    assert errors and "cannot read" in errors[0] and window.data.runs == []
+    assert errors and "cannot be read as a reduced HB-2B" in errors[0] and window.data.runs == []
 
 
 @needs_data
