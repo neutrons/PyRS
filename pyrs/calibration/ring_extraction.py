@@ -390,7 +390,11 @@ def _extract_reflection(
 ) -> List[_Candidate]:
     """All band candidates of one reflection in one sub-run, fitted and judged, in strip order."""
     arm = -det_2theta
-    combined = tuple(np.concatenate([pixels[j] for pixels in band_pixels]) for j in range(3))
+    combined = (
+        np.concatenate([pixels[0] for pixels in band_pixels]),
+        np.concatenate([pixels[1] for pixels in band_pixels]),
+        np.concatenate([pixels[2] for pixels in band_pixels]),
+    )
     target, located = _locate_ring(f"ring_{sub_run}_{hkl2}_locate", combined, bragg, settings, wavelength)
 
     # pass 2: choose bands for this reflection: a curved ring can be near the side edge in some only
