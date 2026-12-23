@@ -248,7 +248,7 @@ def trace_brute(mesh: SampleMesh, points: npt.ArrayLike, d: npt.ArrayLike, *,
             return np.broadcast_to(x, (n, *x.shape)).reshape(n * m, *x.shape[1:])
 
         s = (p[:, None, :] - v0[None, sl]).reshape(n * m, 3)
-        t, hit = moller_trumbore(s, e1=pairs(e1[sl]), e2=pairs(e2[sl]), h=pairs(h[sl]), f=pairs(f[sl]), d=d)
+        t, hit, _ = moller_trumbore(s, e1=pairs(e1[sl]), e2=pairs(e2[sl]), h=pairs(h[sl]), f=pairs(f[sl]), d=d)
         t, hit = t.reshape(n, m), hit.reshape(n, m)
         wind += (hit * s_t[sl]).sum(axis=1)
         length += (hit * s_t[sl] * t).sum(axis=1)

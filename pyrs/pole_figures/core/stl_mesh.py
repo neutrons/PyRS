@@ -31,6 +31,11 @@ import numpy.typing as npt
 from .types import FloatArray
 
 GRID_FACTOR = 1.5  # grid cells per side = GRID_FACTOR * sqrt(triangles in the footprint); fastest over the fixtures
+#: crossings of one ray with the same sign closer than this fraction of the mesh size are one crossing (an edge or
+#: vertex shared by several triangles)
+HIT_MERGE_REL = 1e-9
+#: a crossing this close to a triangle's edge (barycentric) may be shared with a neighbor triangle
+RIM_TOL = 1e-9
 #: an STL whose largest size is outside this range (mm) gets a units warning (the mesh is still used). Approved
 #: parameter (PyRS docs/ground_truths.md).
 MESH_SIZE_RANGE_MM = (1.0, 1000.0)
@@ -68,7 +73,7 @@ def read_stl(path: str | Path) -> FloatArray:
 
 
 def moller_trumbore(s: FloatArray, *, e1: FloatArray, e2: FloatArray, h: FloatArray, f: FloatArray,
-                    d: FloatArray) -> tuple[FloatArray, npt.NDArray[np.bool_]]:  # fmt: skip
+                    d: FloatArray) -> tuple[FloatArray, npt.NDArray[np.bool_], npt.NDArray[np.bool_]]:  # fmt: skip
     """
     Moller-Trumbore ray-triangle test for point-triangle pairs (one row per pair), all along one direction d.
 
@@ -81,14 +86,51 @@ def moller_trumbore(s: FloatArray, *, e1: FloatArray, e2: FloatArray, h: FloatAr
         d: Ray direction, shape (3,).
 
     Returns:
-        The ray parameter t of the crossing (in units of ``|d|``) and whether the ray crosses the triangle ahead of
-        the start (t > 0), per pair.
+        The ray parameter t of the crossing (in units of ``|d|``), whether the ray crosses the triangle ahead of
+        the start (t > 0), and whether that crossing is within ``RIM_TOL`` (barycentric) of an edge or vertex, where
+        it may be shared with another triangle. Per pair.
     """
     u = f * np.einsum("ij,ij->i", s, h)
     q = np.cross(s, e1)
     v = f * (q @ d)
     t = f * np.einsum("ij,ij->i", q, e2)
-    return t, (u >= 0) & (v >= 0) & (u + v <= 1) & (t > 0)
+    hit = (u >= 0) & (v >= 0) & (u + v <= 1) & (t > 0)
+    return t, hit, hit & (np.minimum(np.minimum(u, v), 1 - u - v) <= RIM_TOL)
+
+
+def merge_shared_hits(idx: npt.NDArray[np.int64], t: FloatArray, sign: FloatArray, *, rim: npt.NDArray[np.bool_],
+                      tol: float) -> tuple[npt.NDArray[np.int64], FloatArray, FloatArray]:  # fmt: skip
+    """
+    Count once the crossings of one ray at an edge or vertex shared by several triangles.
+
+    Such a ray meets every triangle that shares the edge or vertex, at the same t and with the same sign. Crossings of
+    the same ray with the same sign within ``tol`` of the previous one are dropped. Crossings with opposite signs
+    are kept, so a ray that only grazes a ridge still adds nothing. Only crossings on a triangle's rim can be shared,
+    so only those are compared (most crossings are not, and this keeps the tracer fast).
+
+    Args:
+        idx: The ray (point index) of each crossing.
+        t: Ray parameter of each crossing.
+        sign: Crossing sign, +1 leaving and -1 entering.
+        rim: True for the crossings near a triangle's edge or vertex (from :func:`moller_trumbore`).
+        tol: Largest t difference of one crossing (in units of ``|d|``).
+
+    Returns:
+        idx, t and sign of the crossings kept.
+
+    Example:
+        >>> merge_shared_hits(np.array([0, 0, 1]), np.array([2.0, 2.0, 2.0]), np.array([1.0, 1.0, 1.0]),
+        ...                   rim=np.ones(3, bool), tol=1e-9)
+        (array([0, 1]), array([2., 2.]), array([1., 1.]))
+    """
+    cand = np.flatnonzero(rim)
+    order = cand[np.lexsort((t[cand], sign[cand], idx[cand]))]
+    i, tt, ss = idx[order], t[order], sign[order]
+    dup = np.zeros(len(order), bool)
+    dup[1:] = (i[1:] == i[:-1]) & (ss[1:] == ss[:-1]) & (np.abs(tt[1:] - tt[:-1]) <= tol)
+    keep = np.ones(len(idx), bool)
+    keep[order[dup]] = False
+    return idx[keep], t[keep], sign[keep]
 
 
 class SampleMesh:
@@ -196,7 +238,8 @@ class SampleMesh:
 
         Returns:
             The sum of crossing signs per point (1 inside a closed mesh, 0 outside) and the material path ahead of
-            each point (meaningful for inside points).
+            each point (meaningful for inside points). A ray through an edge or vertex meets every triangle that
+            shares it. Those crossings have the same t and sign, so they count once (:func:`merge_shared_hits`).
         """
         p = np.atleast_2d(np.asarray(points, float))
         d = np.asarray(d, float)
@@ -271,12 +314,19 @@ class SampleMesh:
         v0, e1, e2, hh = self.v0[ti], self.e1[ti], self.e2[ti], h[ti]
         f = 1.0 / a[ti]
         s_t = np.sign(self.n[ti] @ d)
+        hits_i, hits_t, hits_s, hits_r = [], [], [], []
         for k0 in range(0, len(ti), max(1, chunk)):
             sl = slice(k0, k0 + chunk)
-            t, hit = moller_trumbore(p[pair_pt[sl]] - v0[sl], e1=e1[sl], e2=e2[sl], h=hh[sl], f=f[sl], d=d)
-            idx = pair_pt[sl][hit]
-            wind += np.bincount(idx, weights=s_t[sl][hit], minlength=n_pts)
-            length += np.bincount(idx, weights=s_t[sl][hit] * t[hit], minlength=n_pts)
+            t, hit, rim = moller_trumbore(p[pair_pt[sl]] - v0[sl], e1=e1[sl], e2=e2[sl], h=hh[sl], f=f[sl], d=d)
+            hits_i.append(pair_pt[sl][hit])
+            hits_t.append(t[hit])
+            hits_s.append(s_t[sl][hit])
+            hits_r.append(rim[hit])
+        tol = HIT_MERGE_REL * float(self.size.max()) / float(np.linalg.norm(d))
+        idx, t_all, s_all = merge_shared_hits(np.concatenate(hits_i), np.concatenate(hits_t), np.concatenate(hits_s),
+                                              rim=np.concatenate(hits_r), tol=tol)  # fmt: skip
+        wind += np.bincount(idx, weights=s_all, minlength=n_pts)
+        length += np.bincount(idx, weights=s_all * t_all, minlength=n_pts)
         return wind, length
 
     def ray_segments(self, p: npt.ArrayLike, d: npt.ArrayLike) -> list[tuple[float, float]]:
@@ -296,7 +346,7 @@ class SampleMesh:
         use = np.abs(a) > 1e-12
         f = 1.0 / a[use]
         s = np.asarray(p, float) - self.v0[use]
-        t, hit = moller_trumbore(s, e1=self.e1[use], e2=self.e2[use], h=h[use], f=f, d=d)
+        t, hit, _ = moller_trumbore(s, e1=self.e1[use], e2=self.e2[use], h=h[use], f=f, d=d)
         t, sg = t[hit], np.sign(self.n[use][hit] @ d)
         order = np.argsort(t)
         t, sg = t[order], sg[order]
