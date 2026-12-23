@@ -6,7 +6,7 @@ import numpy as np
 import numpy.typing as npt
 import pytest
 
-from pyrs.pole_figures.core.stl_mesh import SampleMesh, read_stl
+from pyrs.pole_figures.core.stl_mesh import SampleMesh, merge_shared_hits, read_stl
 from tests.util.pole_figures_helpers import SLAB_SIZE_MM, box_triangles, icosphere, slab_mesh
 
 FloatArray = npt.NDArray[np.float64]
@@ -105,7 +105,7 @@ def test_inward_winding_keeps_paths() -> None:
     out = SampleMesh(box_triangles([0, 0, 0], [2, 3, 4]))
     inn = SampleMesh(box_triangles([0, 0, 0], [2, 3, 4], outward=False))
     p = np.array([[0.7, 1.1, 1.3]])
-    d = unit([0.21, 0.17, 0.9])  # exits inside the top face, not on an edge or diagonal (an edge hit counts twice)
+    d = unit([0.21, 0.17, 0.9])  # exits inside the top face
 
     # Act
     path_in = inn.trace(p, d)[1][0]
@@ -292,6 +292,59 @@ def test_ray_segments_sum_to_trace_in_cavity_box(cavity_box: SampleMesh) -> None
 
     # Assert
     assert sum(b - a for a, b in segs) == pytest.approx(m.trace(CAVITY_P, CAVITY_D)[1][0])
+
+
+# ---------------------------------------------------------------- rays through shared edges and vertices
+@pytest.mark.parametrize(("start", "direction", "want"), [
+    ((0.5, 0.5, 1.0), (0.0, 0.0, 1.0), 1.0),  # leaves through the top face's diagonal edge
+    ((0.5, 0.5, 0.5), (1.0, 1.0, 1.0), 1.5 * np.sqrt(3)),  # leaves through the corner vertex
+    ((1.0, 0.5, 0.5), (0.0, 0.0, 1.0), 1.5),  # leaves through the top face's diagonal at its midpoint
+])  # fmt: skip
+def test_trace_edge_and_vertex_exit_count_once(start: tuple[float, ...], direction: tuple[float, ...],
+                                               want: float) -> None:  # fmt: skip
+    # Arrange
+    mesh = SampleMesh(box_triangles([0, 0, 0], [2, 2, 2]))
+
+    # Act
+    wind, path = mesh.trace(np.array([start]), unit(direction))
+
+    # Assert
+    assert (wind[0], path[0]) == (pytest.approx(1.0), pytest.approx(want))
+
+
+def test_trace_outside_ray_through_diagonals_is_outside() -> None:
+    # Arrange: enters and leaves the box through the bottom and top face diagonals
+    mesh = SampleMesh(box_triangles([0, 0, 0], [2, 2, 2]))
+
+    # Act
+    wind, _ = mesh.trace(np.array([[1.0, 1.0, -1.0]]), np.array([0.0, 0.0, 1.0]))
+
+    # Assert
+    assert wind[0] == pytest.approx(0.0)
+
+
+def test_merge_shared_hits_keeps_opposite_signs() -> None:
+    # Arrange: ray 0 meets two triangles of one face at t 2 and grazes a ridge at t 5; ray 1 is a separate ray
+    idx = np.array([0, 0, 0, 0, 1])
+    t = np.array([2.0, 2.0, 5.0, 5.0, 2.0])
+    sign = np.array([1.0, 1.0, 1.0, -1.0, 1.0])
+
+    # Act
+    i, tt, ss = merge_shared_hits(idx, t, sign, rim=np.ones(5, bool), tol=1e-9)
+
+    # Assert
+    assert (i.tolist(), tt.tolist(), ss.tolist()) == ([0, 0, 0, 1], [2.0, 5.0, 5.0, 2.0], [1.0, 1.0, -1.0, 1.0])
+
+
+def test_merge_shared_hits_ignores_interior_crossings() -> None:
+    # Arrange: two crossings of one ray at the same t, neither near a triangle's rim
+    idx, t, sign = np.array([0, 0]), np.array([2.0, 2.0]), np.array([1.0, 1.0])
+
+    # Act
+    i, _, _ = merge_shared_hits(idx, t, sign, rim=np.zeros(2, bool), tol=1e-9)
+
+    # Assert
+    assert i.tolist() == [0, 0]
 
 
 # ---------------------------------------------------------------- analytic sphere chords
