@@ -232,8 +232,6 @@ A further fallout of the PyQt5→PyQt6 move (see above): PyQt6's
 Python `int`, in either direction — `0 == Qt.CheckState.Unchecked` and
 `Qt.CheckState.Unchecked == 0` are both `False` (`int(Qt.CheckState.Unchecked)`
 also raises `TypeError`). PyQt5 allowed both directions transparently.
-PyQt5's `Qt.CheckState` is an `int` subclass without `.value`, so
-`_is_checked` reads `.value` only when it exists (#1122).
 
 This broke `_mask_state`/`_calibration_state`/`_output_state` in
 `manual_reduction_viewer.py`, which compare a `state` parameter that is
@@ -266,6 +264,8 @@ comparable). Also fixed `QFormLayout.setFieldGrowthPolicy(0)` in
 `strain_stress_view.py` — same strict-enum-typing class of bug as
 `setCheckState`, just a different enum
 (`QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow`).
+PyQt5's `Qt.CheckState` is an `int` subclass without `.value`, so
+`_is_checked` reads `.value` only when it exists (#1122).
 
 **Why this matters going forward:** when a value can arrive as *either*
 a raw Qt signal payload (often a plain `int`/`bool` for
