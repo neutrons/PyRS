@@ -22,14 +22,14 @@ Example:
 
 import typing
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Literal
 
 import numpy as np
 from scipy.optimize import curve_fit
 
 from .runs import RunData
-from .types import FloatArray
+from .types import FloatArray, read_only
 
 # Approved empirical parameters (PyRS docs/ground_truths.md, "Path-length-corrected pole figures"), all in deg unless
 # stated. They are the reference script's values.
@@ -142,9 +142,15 @@ def integrate(x: FloatArray, y: FloatArray, *, center: float, half_width: float)
 
     Returns:
         The net counts and their sigma (counts).
+
+    Raises:
+        ValueError: If the background band holds fewer than two bins (a line needs two).
     """
     c, half = center, half_width
     bgm = (np.abs(x - c) > half + BACKGROUND_GAP_DEG) & (np.abs(x - c) < half + BACKGROUND_OUTER_DEG)
+    if bgm.sum() < 2:
+        raise ValueError(f"the background band around {c:.2f} deg holds {int(bgm.sum())} bins, too few for a line "
+                         "(the 2theta range ends too close to the peak)")  # fmt: skip
     s = np.abs(x - c) <= half
     coef = np.polyfit(x[bgm], y[bgm], 1)
     bg = np.polyval(coef, x[s]).sum()
@@ -262,7 +268,7 @@ class PeakIntensity:
         fwhm: FWHM of the summed peak (deg).
         rate: Raw net rate per sub-run (counts/s). NaN where the fit failed.
         sigma: Sigma of the rate (counts/s).
-        notes: Warnings about the peak (see ``peaks.peak_quality``) or the fit.
+        notes: Warnings about the peak (see ``peaks.peak_quality``) or the fit. Kept as a tuple.
     """
 
     hkl: str
@@ -270,7 +276,13 @@ class PeakIntensity:
     fwhm: float
     rate: FloatArray
     sigma: FloatArray
-    notes: list[str] = field(default_factory=list)
+    notes: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        """Keep read-only copies of the arrays and the notes as a tuple."""
+        object.__setattr__(self, "rate", read_only(np.asarray(self.rate, float)))
+        object.__setattr__(self, "sigma", read_only(np.asarray(self.sigma, float)))
+        object.__setattr__(self, "notes", tuple(self.notes))
 
 
 def check_window_bins(x: FloatArray, *, center: float, half_width: float, hkl: str) -> None:
@@ -341,6 +353,8 @@ def measure_peaks(run: RunData, candidates: Iterable[tuple[str, float]], *, cent
         if failed:
             notes.append(f"the fit failed in {failed} of {len(t)} sub-runs (those points are ignored)")
         out.append(
-            PeakIntensity(hkl=pk.hkl, two_theta=c, fwhm=fw, rate=net[:, 0] / t, sigma=net[:, 1] / t, notes=notes)
+            PeakIntensity(
+                hkl=pk.hkl, two_theta=c, fwhm=fw, rate=net[:, 0] / t, sigma=net[:, 1] / t, notes=tuple(notes)
+            )
         )
     return out

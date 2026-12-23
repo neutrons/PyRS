@@ -48,14 +48,39 @@ def test_integrate_flat_background_net(flat_box_peak: tuple[np.ndarray, np.ndarr
 
 
 def test_integrate_flat_background_sigma(flat_box_peak: tuple[np.ndarray, np.ndarray]) -> None:
-    # Arrange
+    # Arrange: Poisson sigma of the window sum (net + background) plus the background line's error under the
+    # window, which for a flat background of b counts per bin is n_window^2 / n_band * b
     x, y = flat_box_peak
+    n_win = int(np.sum(np.abs(x - 85.0) <= 0.5))
+    n_band = int(np.sum((np.abs(x - 85.0) > 0.5 + peaks.BACKGROUND_GAP_DEG)
+                        & (np.abs(x - 85.0) < 0.5 + peaks.BACKGROUND_OUTER_DEG)))  # fmt: skip
 
     # Act
     _, sig = integrate(x, y, center=85.0, half_width=0.5)
 
     # Assert
-    assert sig > 0
+    assert sig == pytest.approx(np.sqrt(110.0 * n_win + n_win**2 / n_band * 10.0), rel=1e-9)
+
+
+def test_integrate_sigma_matches_poisson_scatter() -> None:
+    # Arrange: 400 Poisson draws of one peak; a correct sigma equals the scatter of the net counts
+    rng = np.random.default_rng(7)
+    draws = rng.poisson(gauss(X) * 4.0, (400, X.size)).astype(float)
+
+    # Act
+    out = np.array([integrate(X, y, center=90.0, half_width=1.5 * FWHM) for y in draws])
+
+    # Assert: the scatter of 400 draws is known to about 4%, so 15% is a clear miss
+    assert np.median(out[:, 1]) == pytest.approx(out[:, 0].std(ddof=1), rel=0.15)
+
+
+def test_integrate_without_background_bins_raises() -> None:
+    # Arrange: the 2theta range ends inside the background gap
+    x = np.linspace(89.0, 91.0, 41)
+
+    # Act / Assert
+    with pytest.raises(ValueError, match="background band around 90.00 deg holds 0 bins"):
+        integrate(x, np.full(41, 10.0), center=90.0, half_width=0.9)
 
 
 def test_integrate_sloped_background_gives_area() -> None:
@@ -174,7 +199,7 @@ def test_measure_peaks_failed_fit_is_noted(flaky_fit_peak: PeakIntensity) -> Non
     notes = pk.notes
 
     # Assert
-    assert notes == ["the fit failed in 1 of 6 sub-runs (those points are ignored)"]
+    assert notes == ("the fit failed in 1 of 6 sub-runs (those points are ignored)",)
 
 
 def test_measure_peaks_unknown_method_raises(synthetic_run: RunData) -> None:
@@ -202,8 +227,5 @@ def test_check_window_bins_complete_window_passes() -> None:
     # Arrange
     x = np.linspace(80.0, 100.0, 201)
 
-    # Act
-    result = check_window_bins(x, center=90.0, half_width=1.0, hkl="200")
-
-    # Assert
-    assert result is None
+    # Act / Assert: no error
+    check_window_bins(x, center=90.0, half_width=1.0, hkl="200")

@@ -19,6 +19,7 @@ Example:
 """
 
 from collections.abc import Callable
+from typing import Any
 
 import numpy as np
 import numpy.typing as npt
@@ -31,6 +32,28 @@ Progress = Callable[[float, str], None]
 CountProgress = Callable[[int], None]
 
 PROGRESS_EVERY = 10  # report every this many items (and the last), so a fast loop does not flood the GUI
+
+
+def read_only(values: npt.ArrayLike) -> npt.NDArray[Any]:
+    """
+    A read-only copy of an array, for the array fields of result classes.
+
+    Copies of a result (``dataclasses.replace``) then share arrays that no one can change.
+
+    Args:
+        values: Array or sequence.
+
+    Returns:
+        A copy that cannot be written to.
+
+    Example:
+        >>> a = read_only([1.0, 2.0])
+        >>> a.flags.writeable
+        False
+    """
+    out = np.array(values, copy=True)
+    out.flags.writeable = False
+    return out
 
 
 def no_progress(fraction: float, message: str) -> None:

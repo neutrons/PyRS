@@ -5,6 +5,8 @@ import pytest
 
 from pyrs.pole_figures.core.geometry import AxesAtZero, Mount, MountConventions
 
+from pyrs.core.polefigurecalculator import PoleFigureCalculator
+
 CONV = MountConventions(incident_from="+vy")
 #: the cylinder mount: turned about its long axis vz by phi
 CYLINDER = MountConventions(up_axis="+vz", q_axis="+vx")
@@ -421,3 +423,24 @@ def test_axes_at_zero_marks_tilted_axis() -> None:
 
     # Assert
     assert up == "~+vz"
+
+
+# ---------------------------------------------------------------- PyRS's PoleFigureCalculator (ground_truths.md)
+@pytest.mark.parametrize(("two_theta", "omega"), [(90.0, 45.0), (105.0, 52.5), (57.0, 28.5), (90.0, 40.0),
+                                                  (105.0, 60.0)])  # fmt: skip
+def test_pole_matches_pyrs_polefigurecalculator(two_theta: float, omega: float) -> None:
+    """Same pole as PyRS's PoleFigureCalculator, mapped as in ground_truths.md."""
+    # Arrange
+    calc = PoleFigureCalculator()
+    m = Mount(MountConventions(), omega=omega, tth=two_theta)
+    chi, phi = (g.ravel() for g in np.meshgrid(np.arange(0.0, 91.0, 15.0), np.arange(0.0, 360.0, 15.0)))
+
+    # Act
+    ours = np.array([m.pole(c, f) for c, f in zip(chi, phi, strict=True)])
+    alpha_beta = np.radians([calc.rotate_project_q(two_theta / 2, omega, 90.0 - c, f, 0.0)
+                             for c, f in zip(chi, phi, strict=True)])  # fmt: skip
+    theirs = np.sin(alpha_beta[:, :1]) * np.c_[np.cos(alpha_beta[:, 1]), np.sin(alpha_beta[:, 1])]
+
+    # Assert: chi_PyRS = 90 - chi and PyRS (x, y, normal) = (vy, vz, -vx), up to the sign of the pole (h and -h are
+    # one pole)
+    np.testing.assert_allclose(theirs, -ours[:, 1:], atol=1e-12)
