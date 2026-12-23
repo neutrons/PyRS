@@ -75,11 +75,48 @@ def test_pole_peak_wrong_gauge_length_raises() -> None:
         replace(base, gauge=base.gauge.take(slice(0, 2)))
 
 
-@pytest.mark.parametrize(("name", "value"), [("cutoff", float("nan")), ("mu", -0.1)])
-def test_polepeak_bad_cutoff_or_mu_raises(name: str, value: float) -> None:
+def test_polepeak_nan_cutoff_raises() -> None:
     # Arrange
     r = synthetic_pole_figure()
 
     # Act / Assert
-    with pytest.raises(ValueError, match=name):
-        replace(r, **{name: value})
+    with pytest.raises(ValueError, match="cutoff"):
+        replace(r, cutoff=float("nan"))
+
+
+def test_polepeak_negative_mu_raises() -> None:
+    # Arrange
+    r = synthetic_pole_figure()
+
+    # Act / Assert
+    with pytest.raises(ValueError, match="mu"):
+        replace(r, mu=-0.1)
+
+
+@pytest.mark.parametrize("name", ["phi", "count_s", "rate", "sigma"])
+def test_polepeak_array_of_wrong_length_raises(name: str) -> None:
+    # Arrange
+    r = synthetic_pole_figure()
+    short = {"phi": r.phi, "count_s": r.count_s, "rate": r.rate, "sigma": r.sigma}[name][:-1]
+
+    # Act / Assert
+    with pytest.raises(ValueError, match=f"{name} must hold one value per point"):
+        if name == "phi":
+            replace(r, phi=short)
+        elif name == "count_s":
+            replace(r, count_s=short)
+        elif name == "rate":
+            replace(r, rate=short)
+        else:
+            replace(r, sigma=short)
+
+
+def test_with_cutoff_copy_arrays_are_read_only() -> None:
+    # Arrange
+    r = synthetic_pole_figure()
+    copy = r.with_cutoff(5.0)
+
+    # Act / Assert: neither copy can change the arrays they share
+    for arr in (copy.rate, copy.chi, copy.gauge.correction, r.rate):
+        with pytest.raises(ValueError, match="read-only"):
+            arr[0] = 0.0

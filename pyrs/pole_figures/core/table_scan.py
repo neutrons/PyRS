@@ -9,13 +9,13 @@ same corrected statistics. A fixed time per point and a cap per point are option
 Order: chi ring by ring, with phi going up on one ring and down on the next ("serpentine"), so the cradle never swings
 phi back from 355 to 0 between rings. Left-out points are simply not visited.
 
-The points hold the logged (goniometer) chi. ``io.table_scan`` writes them in the HB-2B table-scan file layout.
+The points hold the logged (goniometer) chi, the value an HB-2B table-scan file needs.
 
 Typical workflow:
 
 1. Predict the correction on the planned grid (``prediction.predict``).
 2. Plan each plane with :func:`plan_scan`.
-3. Write the scans as spreadsheets with ``io.table_scan.write_table_scans``.
+3. Write each scan as an HB-2B table-scan file (the file writers come with the plots and file output).
 
 Example:
     >>> scan = plan_scan(prediction.planes[0], cutoff=3.0, base_s=30.0)  # doctest: +SKIP

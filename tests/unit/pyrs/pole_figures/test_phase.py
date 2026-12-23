@@ -557,3 +557,18 @@ def test_phase_deuterium_site_scatters() -> None:
 
     # Assert
     assert labels[:3] == ["111", "200", "220"]
+
+
+@pytest.mark.parametrize(("hkl", "sign"), [("111", -1.0), ("200", 1.0), ("220", 1.0), ("311", -1.0)])
+def test_reflections_nacl_structure_factor(hkl: str, sign: float) -> None:
+    # Arrange: rock salt, F = 4 (b_Na + b_Cl) for h, k, l all even and 4 (b_Na - b_Cl) for all odd
+    nacl = Phase(name="NaCl", space_group="Fm-3m", cell=(5.64, 5.64, 5.64, 90.0, 90.0, 90.0),
+                 sites=(Site(element="Na", x=0.0, y=0.0, z=0.0), Site(element="Cl", x=0.5, y=0.5, z=0.5)),
+                 composition={"Na": 39.3, "Cl": 60.7}, density_g_cm3=2.165)  # fmt: skip
+    b_na, b_cl = 3.63, 9.577  # fm, Sears (1992)
+
+    # Act
+    f2 = next(r.f2 for r in nacl.reflections(1.54) if r.label == hkl)
+
+    # Assert
+    assert f2 == pytest.approx((4 * (b_na + sign * b_cl)) ** 2, rel=1e-9)

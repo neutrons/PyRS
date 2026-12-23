@@ -46,7 +46,7 @@ from .parallel import Workers
 from .peaks import CENTRAL_HALF_WIDTH_DEG, Method, measure_peaks
 from .runs import RunData
 from .stl_mesh import SampleMesh
-from .types import BoolArray, FloatArray, Progress, no_progress, part_progress
+from .types import BoolArray, FloatArray, Progress, no_progress, part_progress, read_only
 
 #: chi and phi are rounded to this many decimals (0.01 deg), as the reference script. Approved parameter (PyRS
 #: docs/ground_truths.md).
@@ -113,7 +113,21 @@ class PolePeak:
     notes: str = ""
 
     def __post_init__(self) -> None:
-        """Refuse pole vectors or gauge results that do not match the points, or a bad cutoff or mu: ValueError."""
+        """
+        Refuse per-point arrays, pole vectors or gauge results that do not match the points, or a bad cutoff or mu.
+
+        The arrays are kept as read-only copies, so copies made by :meth:`with_cutoff` cannot change each other.
+
+        Raises:
+            ValueError: As above. The message names the array.
+        """
+        n = len(self.chi)
+        for name in ("phi", "count_s", "rate", "sigma"):
+            shape = np.shape(getattr(self, name))
+            if shape != (n,):
+                raise ValueError(f"{name} must hold one value per point ({n}), got shape {shape}")
+        for name in ("chi", "phi", "count_s", "rate", "sigma", "h"):
+            setattr(self, name, read_only(np.asarray(getattr(self, name), float)))
         if np.shape(self.h) != (len(self.chi), 3):
             raise ValueError(
                 f"h must hold one pole vector per point, shape ({len(self.chi)}, 3), got {np.shape(self.h)}"

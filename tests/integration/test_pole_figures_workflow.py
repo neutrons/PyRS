@@ -5,6 +5,7 @@ analyze_run joins runs, peaks, the gauge and the mesh. The parallel tests start 
 their own timeouts.
 """
 
+import logging
 from dataclasses import astuple
 from pathlib import Path
 
@@ -179,3 +180,23 @@ def test_predict_two_workers_equal_serial(monkeypatch: pytest.MonkeyPatch) -> No
     for a, b in zip(serial.planes, par.planes, strict=True):
         np.testing.assert_array_equal(np.c_[b.gauge.F, b.gauge.mean_path, b.correction, b.phi],
                                       np.c_[a.gauge.F, a.gauge.mean_path, a.correction, a.phi])  # fmt: skip
+
+
+class StopRunError(Exception):
+    """Raised by on_done, as a cancel from the user would be."""
+
+
+@pytest.mark.timeout(120)
+def test_run_chunks_on_done_raising_stops_the_run() -> None:
+    # Arrange: library functions as init and task, so the spawned workers import nothing from the tests
+    done: list[tuple[int, int]] = []
+
+    def on_done(chunk: int, result: int) -> None:
+        done.append((chunk, result))
+        raise StopRunError
+
+    # Act / Assert
+    with pytest.raises(StopRunError):
+        parallel.run_chunks(list(range(-1, -41, -1)), init=logging.debug, task=abs, payload=b"", workers=2,
+                            on_done=on_done)  # fmt: skip
+    assert len(done) == 1 and done[0][1] == -done[0][0]

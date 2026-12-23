@@ -30,7 +30,7 @@ from .gauge import gauge_points, intensity_factor
 from .geometry import Mount
 from .parallel import Workers, intensity_factors
 from .stl_mesh import SampleMesh
-from .types import BoolArray, CountProgress, FloatArray
+from .types import BoolArray, CountProgress, FloatArray, read_only
 
 DEFAULT_CUTOFF = 3.0  # points with a correction above this are ignored, as the reference script
 
@@ -151,6 +151,11 @@ class GaugeCorrections:
     vy_offset: FloatArray
     vy_rms: FloatArray
     correction: FloatArray
+
+    def __post_init__(self) -> None:
+        """Keep read-only copies of the arrays, so copies of a result cannot change each other."""
+        for name in ("F", "volume_in_sample", "mean_path", "vy_offset", "vy_rms", "correction"):
+            object.__setattr__(self, name, read_only(np.asarray(getattr(self, name), float)))
 
     def take(self, index: npt.ArrayLike | slice) -> "GaugeCorrections":
         """
