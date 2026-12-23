@@ -3446,6 +3446,14 @@ than 0.01° during it (`runs.MOTOR_TOL_DEG`).
 A peak window that has lost 2θ bins is refused (`peaks.check_window_bins`). A step between kept bins above
 1.5 median steps marks a gap (`peaks.GAP_STEP_FACTOR`).
 
+**The cradle in Mantid's terms.** With the reference mount conventions, the HB-2B cradle is Mantid's Eulerian
+cradle. In SetGoniometer it is omega about (0, 1, 0), chi about (0, 0, 1) and phi about (0, 1, 0). The lab has
+the beam along +z, +y up and the arm in +x. Mantid's sample axes map to (vx, vy, vz) by a fixed rotation.
+`test_pole_figures_mantid_checks.py` checks the poles against SetGoniometer and
+CreatePoleFigureTableWorkspace, the reflections against CrystalStructure, and the attenuation against
+MonteCarloAbsorption. The attenuation check fixes the sense of chi. A corrected NXstress chain for HB-2B
+(DD-37) could use these axes.
+
 **Reading runs.** `run_file.read_run_file` reads through `HidraProjectFile`, with every path and log name
 from `HidraConstants`. PyRS's rules apply. Every log holds one value per sub-run, the sub-runs increase, and
 text logs are UTF-8. On runs 6494 to 6497 it gives the same values as reading the file with h5py.
