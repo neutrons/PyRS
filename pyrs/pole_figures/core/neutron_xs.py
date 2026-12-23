@@ -4,7 +4,8 @@ Neutron attenuation of a mixture from the packaged cross-section table, and comp
 - Attenuation: Beer-Lambert for a mixture, mu = sum of n_i (sigma_scatt + sigma_abs(lambda)) over the elements,
   with the absorption cross section scaled linearly with wavelength from the 1.798 A reference.
 - Neutron data: natural-abundance coherent scattering lengths and cross sections from the NIST table (Sears,
-  Neutron News 3 (1992) 26), packaged as ``data/isotope_xs_db.csv``. Elements without data there are refused.
+  Neutron News 3 (1992) 26), packaged as ``data/isotope_xs_db.csv``. Deuterium, D, is that table's 2H row.
+  Elements without data there are refused.
 
 Typical workflow:
 
@@ -30,6 +31,8 @@ import numpy as np
 
 #: the package's data folder, found from this module's own package (core -> the package root)
 DATA_PACKAGE = __name__.rsplit(".", 2)[0] + ".data"
+#: isotope rows of the table read as elements (gemmi knows D as an element, of mass 2.0141)
+ISOTOPE_ELEMENTS = {"2H": "D"}
 
 _LAMBDA_REF_A = 1.798  # 2200 m/s neutron
 AVOGADRO = 6.02214076e23  # 1/mol
@@ -76,12 +79,14 @@ def scattering_table() -> dict[str, ElementXS]:
     Natural elements from the packaged isotope table (cached).
 
     Returns:
-        Element symbol -> neutron data, for the rows whose symbol is purely alphabetic (no isotope number).
+        Element symbol -> neutron data, for the rows whose symbol is purely alphabetic (no isotope number), and
+        deuterium as ``D`` from the 2H row (deuterated samples are common, and gemmi reads D as an element).
     """
     text = resources.files(DATA_PACKAGE).joinpath("isotope_xs_db.csv").read_text(encoding="utf-8")
     out: dict[str, ElementXS] = {}
     for row in csv.DictReader(text.splitlines()):
         sym = row["Isotope"].strip()
+        sym = ISOTOPE_ELEMENTS.get(sym, sym)
         if sym.isalpha():
             out[sym] = ElementXS(_cnum(row["coh_b_fm"]), _num(row["scatt_xs_b"]), _num(row["abs_xs_b"]))
     return out
@@ -117,8 +122,8 @@ def element_symbol(symbol: str) -> str:
         The table's symbol, e.g. ``"Fe"``.
 
     Raises:
-        ValueError: If gemmi does not know the element, or the neutron table has no row for it (deuterium, D, is not
-            in the table). The message names the symbol.
+        ValueError: If gemmi does not know the element, or the neutron table has no row for it. The message names the
+            symbol.
 
     Example:
         >>> element_symbol("FE")
