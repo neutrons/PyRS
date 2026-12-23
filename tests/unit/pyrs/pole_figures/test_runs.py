@@ -6,7 +6,7 @@ import h5py
 import numpy as np
 import pytest
 
-from pyrs.pole_figures.core import runs
+from pyrs.pole_figures.core import run_file
 from pyrs.pole_figures.core.runs import RunData, read_run, run_number
 from tests.util.pole_figures_helpers import replace_dataset, write_reduced_run
 
@@ -33,7 +33,7 @@ def test_read_run_file_without_reduced_data_raises(tmp_path: Path) -> None:
         h["something"] = [1, 2]
 
     # Act / Assert
-    with pytest.raises(ValueError, match="not a reduced"):
+    with pytest.raises(ValueError, match=r"HB2B_1.h5 cannot be read as a reduced HB-2B \(pyRS\) file"):
         read_run(f)
 
 
@@ -43,8 +43,11 @@ def test_read_run_not_hdf5_raises(tmp_path: Path) -> None:
     f.write_text("not hdf5")
 
     # Act / Assert
-    with pytest.raises(ValueError, match="cannot read"):
+    with pytest.raises(ValueError, match=r"bad.h5 cannot be read as a reduced HB-2B \(pyRS\) file"):
         read_run(f)
+
+
+UNREADABLE_31 = r"HB2B_31.h5 cannot be read as a reduced HB-2B \(pyRS\) file"
 
 
 def _group_in_place_of(path: Path, name: str) -> None:
@@ -56,12 +59,13 @@ def _group_in_place_of(path: Path, name: str) -> None:
 
 
 @pytest.mark.parametrize(("name", "kind", "match"), [
-    ("instrument/monochromator setting/wave length", "empty", "holds no value"),
-    ("instrument/monochromator setting/wave length", "group", "is not a dataset"),
-    ("raw data/logs/chi", "group", "is not a dataset"),
-    ("raw data/logs/chi", "text", "does not hold numbers"),
-    ("raw data/logs/vx", "group", "is not a dataset"),
-    ("reduced diffraction data/main", "group", "is not a dataset"),
+    ("instrument/monochromator setting/wave length", "empty", "HB2B_31.h5: .*holds no value"),
+    ("instrument/monochromator setting/wave length", "group", UNREADABLE_31),
+    ("raw data/logs/chi", "group", UNREADABLE_31),
+    ("raw data/logs/chi", "text", "HB2B_31.h5: log chi does not hold numbers"),
+    ("raw data/logs/vx", "group", UNREADABLE_31),
+    ("raw data/logs/run_title", "group", UNREADABLE_31),
+    ("reduced diffraction data/main", "group", UNREADABLE_31),
 ])  # fmt: skip
 def test_read_run_malformed_dataset_raises(tmp_path: Path, name: str, kind: str, match: str) -> None:
     """A truncated or hand-edited file raises ValueError naming the file, never IndexError or TypeError."""
@@ -73,20 +77,8 @@ def test_read_run_malformed_dataset_raises(tmp_path: Path, name: str, kind: str,
         replace_dataset(path, name, np.array([], float) if kind == "empty" else np.array([b"a"] * 6))
 
     # Act / Assert
-    with pytest.raises(ValueError, match=f"HB2B_31.h5: .*{match}"):
+    with pytest.raises(ValueError, match=match):
         read_run(path)
-
-
-def test_read_run_title_group_reads_as_empty(tmp_path: Path) -> None:
-    # Arrange
-    path = write_reduced_run(tmp_path / "HB2B_32.h5")
-    _group_in_place_of(path, "raw data/logs/run_title")
-
-    # Act
-    title = read_run(path).title
-
-    # Assert
-    assert title == ""
 
 
 def test_read_run_nan_wavelength_raises(tmp_path: Path) -> None:
@@ -106,23 +98,43 @@ def test_read_run_without_two_theta_raises(tmp_path: Path) -> None:
         del h["reduced diffraction data/2theta"]
 
     # Act / Assert
-    with pytest.raises(ValueError, match="no reduced diffraction data/2theta"):
+    with pytest.raises(ValueError, match=r"HB2B_5.h5 cannot be read as a reduced HB-2B \(pyRS\) file"):
         read_run(path)
 
 
 @pytest.mark.parametrize(
     ("name", "values"),
     [("raw data/logs/chi", np.zeros(5)), ("raw data/logs/sub-run duration", np.full(7, 30.0)),
-     ("reduced diffraction data/main", np.ones((5, 200)))],
+     ("raw data/logs/vy", np.zeros(4))],
 )  # fmt: skip
-def test_read_run_lengths_differ_raises(tmp_path: Path, name: str, values: np.ndarray) -> None:
-    """Six sub-runs in every other log: one log or the spectra with another length is refused, naming the file."""
+def test_read_run_log_length_differs_raises(tmp_path: Path, name: str, values: np.ndarray) -> None:
+    """Six sub-runs: any log with another length is refused, as PyRS's SampleLogs refuses it, naming the file."""
     # Arrange
-    path = write_reduced_run(tmp_path / "HB2B_7.h5")
+    path = write_reduced_run(tmp_path / "HB2B_7.h5", position=(10.0, 5.0, 1.0))
     replace_dataset(path, name, values)
 
     # Act / Assert
+    with pytest.raises(ValueError, match=r"HB2B_7.h5 cannot be read as a reduced HB-2B \(pyRS\) file"):
+        read_run(path)
+
+
+def test_read_run_spectra_length_differs_raises(tmp_path: Path) -> None:
+    # Arrange
+    path = write_reduced_run(tmp_path / "HB2B_7.h5")
+    replace_dataset(path, "reduced diffraction data/main", np.ones((5, 200)))
+
+    # Act / Assert
     with pytest.raises(ValueError, match="HB2B_7.h5: the logs and spectra must have one value per sub-run"):
+        read_run(path)
+
+
+def test_read_run_unsorted_subruns_raises(tmp_path: Path) -> None:
+    # Arrange
+    path = write_reduced_run(tmp_path / "HB2B_7.h5")
+    replace_dataset(path, "raw data/logs/sub-runs", np.array([1.0, 3.0, 2.0, 4.0, 5.0, 6.0]))
+
+    # Act / Assert
+    with pytest.raises(ValueError, match=r"HB2B_7.h5 cannot be read as a reduced HB-2B \(pyRS\) file"):
         read_run(path)
 
 
@@ -154,11 +166,10 @@ def test_read_run_no_subruns_raises(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("stored", "want"),
     [(np.array([b"Pole figure (222)"] * 6), "Pole figure (222)"),
-     (np.array([b"bad \xff byte"] * 6), "bad \ufffd byte"),
      (np.array(["text title"] * 6, dtype=h5py.string_dtype()), "text title")],
 )  # fmt: skip
 def test_read_run_title_is_decoded(tmp_path: Path, stored: np.ndarray, want: str) -> None:
-    """Bytes are UTF-8 with bad bytes replaced. Variable-length strings are read as they are."""
+    """Bytes are UTF-8. Variable-length strings are read as they are."""
     # Arrange
     path = write_reduced_run(tmp_path / "HB2B_10.h5")
     with h5py.File(path, "a") as h:
@@ -169,6 +180,18 @@ def test_read_run_title_is_decoded(tmp_path: Path, stored: np.ndarray, want: str
 
     # Assert
     assert title == want
+
+
+def test_read_run_text_log_not_utf8_raises(tmp_path: Path) -> None:
+    """A text log that is not UTF-8 is refused, as PyRS refuses it."""
+    # Arrange
+    path = write_reduced_run(tmp_path / "HB2B_10.h5")
+    with h5py.File(path, "a") as h:
+        h["raw data/logs/run_title"] = np.array([b"bad \xff byte"] * 6)
+
+    # Act / Assert
+    with pytest.raises(ValueError, match=r"HB2B_10.h5 cannot be read as a reduced HB-2B \(pyRS\) file"):
+        read_run(path)
 
 
 def test_hdf5_paths_match_pyrs_hidra_constants() -> None:
@@ -183,9 +206,10 @@ def test_hdf5_paths_match_pyrs_hidra_constants() -> None:
                 hc.ARM_TWO_THETA, hc.INCIDENT_SLIT_X_GAP, hc.INCIDENT_SLIT_Y_GAP)  # fmt: skip
 
     # Assert
-    assert (runs.LOGS_PATH, runs.REDUCED_MAIN_PATH, runs.REDUCED_2THETA_PATH, runs.WAVELENGTH_PATH,
-            runs.DURATION_LOG, runs.SUB_RUNS_LOG, tuple(runs.POSITION_KEYS), runs.CHI_LOG, runs.PHI_LOG,
-            runs.OMEGA_LOG, runs.ARM_TWO_THETA_LOG, runs.SLIT_X_LOG, runs.SLIT_Y_LOG) == expected  # fmt: skip
+    assert (run_file.LOGS_PATH, run_file.REDUCED_MAIN_PATH, run_file.REDUCED_2THETA_PATH, run_file.WAVELENGTH_PATH,
+            run_file.DURATION_LOG, run_file.SUB_RUNS_LOG, tuple(run_file.POSITION_KEYS), run_file.CHI_LOG,
+            run_file.PHI_LOG, run_file.OMEGA_LOG, run_file.ARM_TWO_THETA_LOG, run_file.SLIT_X_LOG,
+            run_file.SLIT_Y_LOG) == expected  # fmt: skip
 
 
 def test_read_run_notes_omega_motion(tmp_path: Path) -> None:
@@ -438,19 +462,6 @@ def test_position_note_empty_when_complete(tmp_path: Path, position: tuple[float
 
     # Assert
     assert note == ""
-
-
-def test_position_log_of_the_wrong_length_says_why(tmp_path: Path) -> None:
-    # Arrange
-    path = write_reduced_run(tmp_path / "HB2B_9.h5", position=(10.0, 5.0, 1.0))
-    replace_dataset(path, "raw data/logs/vy", np.zeros(4))
-
-    # Act
-    run = read_run(path)
-
-    # Assert
-    assert run.logged_position is None
-    assert "vy log has 4 values for 6 sub-runs" in run.position_note
 
 
 # ---------------------------------------------------------------- bins not finite in a sub-run
