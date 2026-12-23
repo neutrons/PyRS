@@ -28,6 +28,14 @@ from .annotate import add_colorbar, setup_line
 from .polefig_cells import cells, draw_cells, pf_frame
 from .style import TIME_CMAP
 
+__all__ = [
+    "MATCH_DECIMALS",
+    "TABLE_SCAN_FIGSIZE",
+    "draw_table_scan",
+    "scan_times",
+    "table_scan_figure",
+]
+
 #: size (in) of the table-scan figure
 TABLE_SCAN_FIGSIZE = (8.6, 7.4)
 #: chi and phi are matched between scan points and grid cells after rounding to this many decimals

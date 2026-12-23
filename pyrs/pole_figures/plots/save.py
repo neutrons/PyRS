@@ -17,6 +17,10 @@ from matplotlib.figure import Figure
 
 from ..io.retry import RETRIES, WAIT_S, write_atomic
 
+__all__ = [
+    "save_figure",
+]
+
 
 def save_figure(fig: Figure, path: str | Path, *, retries: int = RETRIES, wait_s: float = WAIT_S, **kw: Any) -> None:
     """

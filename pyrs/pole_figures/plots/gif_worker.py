@@ -20,6 +20,11 @@ from typing import Any
 from ..core.parallel import lower_priority
 from .beam_frame import FrameRenderer
 
+__all__ = [
+    "init",
+    "render",
+]
+
 _STATE: dict[str, Any] = {}
 
 

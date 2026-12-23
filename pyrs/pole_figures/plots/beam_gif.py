@@ -33,6 +33,19 @@ from ..io.retry import write_atomic
 from . import gif_worker
 from .beam_frame import FIGSIZE, FrameRenderer, Track
 
+__all__ = [
+    "FRAMES_DONE",
+    "GifSettings",
+    "MAX_FPS",
+    "MAX_GIF_PIXELS",
+    "MIN_FRAMES_PARALLEL",
+    "WRITING",
+    "frame_indices",
+    "gif_workers",
+    "measured_beam_gif",
+    "predicted_beam_gif",
+]
+
 MIN_FRAMES_PARALLEL = 24  # shorter GIFs: starting processes costs more than it saves
 FRAMES_DONE = 0.97  # progress fraction when every frame is drawn (the rest is writing the file)
 WRITING = 0.98  # progress fraction reported while the GIF is written

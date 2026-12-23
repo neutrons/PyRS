@@ -33,6 +33,18 @@ from ..core.types import FloatArray
 from .annotate import vz_label
 from .style import AXIS_COLORS, IGNORED, SURFACE
 
+__all__ = [
+    "CACHED_POLE_FIGURES",
+    "DEFAULT_CHI_STEP_DEG",
+    "DEFAULT_PHI_STEP_DEG",
+    "EDGE_POINTS",
+    "PF_LIMIT",
+    "cell_outline",
+    "cells",
+    "draw_cells",
+    "pf_frame",
+]
+
 _HATCHCOLOR_KW = hasattr(PolyCollection, "set_hatchcolor")  # matplotlib >= 3.11
 
 

@@ -24,6 +24,7 @@ __all__ = [
     "PHI_DIVISORS",
     "RING_TOL_DEG",
     "solid_angle_weights",
+    "weighted_fraction",
 ]
 
 #: whole-degree phi steps that divide 360, for the equal-spacing grid (motor positions stay round numbers)

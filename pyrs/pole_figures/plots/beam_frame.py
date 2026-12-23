@@ -62,6 +62,18 @@ from .style import (
     correction_norm,
 )
 
+__all__ = [
+    "CONVEX_TOLERANCE",
+    "FIGSIZE",
+    "FrameRenderer",
+    "GAUGE_POINTS",
+    "GAUGE_SEED",
+    "MIN_HULL_POINTS",
+    "PROBE",
+    "Track",
+    "VIEW_MARGIN",
+]
+
 FIGSIZE = (12.5, 5.8)  # size (in) of a GIF frame
 GAUGE_POINTS = 6000  # Monte Carlo points that draw the part of the gauge inside the sample
 GAUGE_SEED = 5  # their random seed (the same points in every process)

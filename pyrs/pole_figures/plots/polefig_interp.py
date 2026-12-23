@@ -33,6 +33,12 @@ from ..core.projection import ViewFrom, from_view, project
 from ..core.types import BoolArray, FloatArray
 from .style import IGNORED
 
+__all__ = [
+    "POLE_TOL",
+    "draw_interp",
+    "merge_repeated",
+]
+
 POLE_TOL = 1e-6  # pole vectors closer than this (per component) are the same pole
 
 
