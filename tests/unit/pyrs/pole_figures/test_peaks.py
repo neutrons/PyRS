@@ -1,5 +1,7 @@
 """Peak intensities: the window sum, the Gaussian fit and the peak-quality notes on synthetic spectra."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -7,6 +9,7 @@ import pyrs.pole_figures.core.peaks as peaks
 from pyrs.pole_figures.core.peaks import (
     PeakCandidate,
     PeakIntensity,
+    check_window_bins,
     fit_peak,
     integrate,
     measure_peaks,
@@ -181,3 +184,26 @@ def test_measure_peaks_unknown_method_raises(synthetic_run: RunData) -> None:
     # Act / Assert
     with pytest.raises(ValueError, match="method must be one of window, fit, got 'area'"):
         measure_peaks(run, [("110", 90.0)], method="area")  # type: ignore[arg-type]
+
+
+# ---------------------------------------------------------------- peak windows that lost bins
+def test_measure_peaks_window_with_lost_bins_raises() -> None:
+    # Arrange: drop 5 bins at the peak top (2theta 90), as read_run does for bins NaN in a sub-run
+    run = synthetic_run_data()
+    keep = np.abs(run.x - 90.0) > 0.25
+    run = replace(run, x=run.x[keep], y=run.y[:, keep])
+
+    # Act / Assert
+    with pytest.raises(ValueError, match=r"\{200\}: the peak window .* has lost 2theta bins"):
+        measure_peaks(run, [("200", 90.0)])
+
+
+def test_check_window_bins_complete_window_passes() -> None:
+    # Arrange
+    x = np.linspace(80.0, 100.0, 201)
+
+    # Act
+    result = check_window_bins(x, center=90.0, half_width=1.0, hkl="200")
+
+    # Assert
+    assert result is None
