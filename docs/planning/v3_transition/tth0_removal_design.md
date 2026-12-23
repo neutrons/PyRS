@@ -1,148 +1,81 @@
-# Removing 2θ₀ (`TTH_0`) from the calibration: design and proposal (#1197)
+# Removing 2θ₀ (`TTH_0`) from the calibration in PyRS 3.0 (#1197)
 
-Status: **proposal, nothing approved, no code changed.** Parent: #1176. Related: #1175, #1090, #1141 (PR #1163),
-#1099 (PR #1132). Background: [ground_truths.md](../../ground_truths.md), "2θ₀ is a virtual swing" and
-"2θ₀ held at 0 in single-run calibrations". Implementation is a separate issue (#1210), and each production change
-needs its own approval.
+Status: **decided 2026-12-23 (comments on #1197), not implemented.** Parent: #1176. Related: #1175, #1090,
+#1141 (PR #1163), #1099 (PR #1132). Background: [ground_truths.md](../../ground_truths.md), "2θ₀ is a virtual
+swing". Implementation is #1210, and each production change needs its own approval.
 
-## Proposal in short
+## Decisions
 
-- A calibration is **6 detector values** (Shift_x/y/z, Rot_x/y/z) and λ. 2θ₀ stops being a parameter anywhere.
-- The only place 2θ₀ survives in 3.0 is the deprecated JSON reader, which **re-expresses** a stored nonzero value
-  as shifts and rotations using the existing exact geometry (`DetectorModel.with_two_theta_0`). 3.1 removes it with
-  the reader (#1206).
-- No new or replacement parameter. Rot_y and Shift_x already carry 2θ₀'s share at one distance.
+- **2.x** keeps applying 2θ₀.
+- **3.0** drops 2θ₀ from the calibration: the NeXus calibration file, the applied-calibration record and its hash.
+- **3.0 refuses to apply** a calibration whose 2θ₀ is not 0 (e.g. a 2.x JSON file), naming the file and value.
+  It is not converted or ignored: calibrate again with 3.0.
+- **L2 stays in the hash.** This replaces that part of the 2026-12-02 resolution on #1141.
+- **Not in #1163**, which merges as it is, with 2θ₀ and L2 in the record and hash. The removal is a later 3.0
+  change (#1210). Until it lands, `next` still applies a stored 2θ₀.
+
+The removal changes the hash, so records written by 3.0 development builds before it will no longer read.
+`tests/data/HB2B_1017.h5` as #1163 has it holds such a record and must be regenerated.
 
 ## Effect on results
 
-| Stored 2θ₀ | Proposed handling | Pixel 2θ / η change |
+| Stored 2θ₀ | 3.0 after the removal | Effect |
 |---|---|---|
-| 0 (every single-run calibration since #1120) | drop the field | **none** |
-| nonzero, run L2 = L2 used to convert | re-express | 2θ and η ≤ 8.5e-14° |
-| nonzero, run L2 differs from it by 10 mm | re-express | 2θ up to 11.8 mdeg per degree of 2θ₀ (max seen 42 mdeg) |
-| nonzero, value just dropped (**not proposed**) | ignore | 2θ moves by 0.98–1.00 × 2θ₀ |
+| 0 | applied | no change in pixel 2θ or η: the removed term adds 0 |
+| nonzero | refused | no result; recalibrate with 3.0 (or reduce with 2.x) |
 
-How this was measured (worktree at `origin/next`, nominal 1024² detector, L = 0.985 m):
+Ignoring a value instead would move 2θ by 0.98–1.00 × 2θ₀: 1.39° is about 12 000 µε at 2θ = 90°.
 
-- **Zero:** `DetectorModel.lab_positions` with 2θ₀ = 0 is bit-identical to the same placement with the 2θ₀ term
-  deleted, on every pixel at arm angles 0, 60, 90 and 120°, for `tests/data/HB2B_calib_latest.json`.
-- **Nonzero:** 281 calibration JSON files on the development machine (test data and study outputs; 5 store 0, 276
-  nonzero, −3.59 to +2.78°), compared on a 129² pixel grid at arm angles 60–120°. These are **not** production files,
-  and many are repeats from studies.
-- Dropping a value changes d by (δ/2)·cot θ: 1.39° is about 12 000 µε at 2θ = 90°.
+Which calibrations have a nonzero value:
 
-Examples of the re-expression:
+- **`next`:** the ring and peak-fit calibrations hold 2θ₀ at 0 by default (#1090), so the calibrations they write
+  by default have 2θ₀ = 0.
+- **`main` and `qa`:** the `full`, `geometry`, `wavelength_tth0` and `tth0` routines refine it, and
+  `scripts/pyrs_calibration.py` defaults to `full`. Expect nonzero values in 2.x files.
+- **Production files** (`/HFIR/HB2B/shared/CALIBRATION`): **not checked**. `tests/scripts/audit_calibration_tth0.py`
+  lists the files with a nonzero value, which are the ones 3.0 will refuse.
 
-| File | 2θ₀ (°) | Rot_y (°) | Shift_x (mm) | Shift_z (mm) |
-|---|---|---|---|---|
-| `tests/data/calibration_tests/HB2B_3510_ring_reference.json` | 1.390 → 0 | 2.781 → 4.171 | −23.41 → −1.24 | −73.58 → −72.23 |
-| `pyrs-live/tests/data/HB2B_Latest.json` | −0.165 → 0 | −2.002 → −2.166 | 4.24 → 1.57 | −56.05 → −55.95 |
+A 2.x against 3.0 comparison that uses one calibration file for both (epic #1176) cannot use a file with a
+nonzero value once the removal lands.
 
-The other rotations and Shift_y change by less than 0.03° and 0.7 mm in these two.
+## What has to change
 
-- After conversion |Rot_y| reaches 12.7° in one study file (a fit that was already unphysical, Shift_x = +49 mm).
-  The ring stages allow ±10°, so such a file may not work as a refinement start (**unverified**).
-- **Unverified:** the values in `/HFIR/HB2B/shared/CALIBRATION` (not mounted here). `main` and `qa` do not hold 2θ₀
-  during refinement, so nonzero values should be expected. Run `tests/scripts/audit_calibration_tth0.py` there
-  before implementing.
-- **Unverified:** how far real runs' `L2` logs differ from the calibration's arm length.
-- **Unverified:** that ring and FitCalibration refinements give bit-identical results after the removal. It is
-  expected, because a held parameter is already excluded from the fit and adds 0 to the model. The implementation
-  must show it on HB2B_3510 and 4971.
+- **Record and hash** (`pyrs/core/calibration.py`, from #1163): 6 values and 6 errors instead of 7 and 7. The hash
+  is then those, the wavelength, its error, L2 and the monochromator setting.
+- **Refusal:** on every route that applies a shift: a calibration file, a workspace shift, and a
+  `DENEXDetectorShift` passed to reduction (including the lower-level path that builds no record).
+- **Geometry** (`instrument_geometry.py`, `detector_model.py`): remove `two_theta_0` from the shift, the placement
+  and the transformation table. `reduce_hb2b_pyrs.py` needs no edit on `next`: it takes its placement from
+  `DetectorModel`.
+- **NeXus calibration file** (`calibration_nexus.py`): the chain loses `two_theta_0` and `two_theta_0_errors`.
+- **NXstress** (`NXstress/_instrument.py`): `two_theta_zero` on `next`, renamed `two_theta_0` by #1132; see open
+  question 3.
+- **Calibration and GUI clean-up:** `TTH_0` in `pixel_refinement.py`, `pixel_pos_calibration.py`, the ring driver
+  and rounds, `mantid_peakfit_calibration.py`, the `tth0` routine and the `TTH_0` table row. With 2θ₀ held,
+  `wavelength_tth0` refines Shift_x, Rot_y and λ; that must stay, whatever the routine is then called.
 
-## What changes
+No new or replacement parameter: at one distance, Rot_y and Shift_x already carry 2θ₀'s share.
 
-### Model and refinement
+**Unfinished start:** branch `origin/wip/1210-drop-tth0` (record, hash and a refusal for files and records). It is
+work in progress, on hold, with **failing tests and no review**. It does not touch the NeXus chain.
 
-- `DENEXDetectorShift`: remove `tth_0` / `two_theta_0` (`instrument_geometry.py`); `SHIFT_PARAMETERS` (#1163) has 6.
-- `detector_model.py`: remove `two_theta += calibration.two_theta_0`, the `two_theta_0` transformation, and the 7th
-  vector entry. `with_two_theta_0` shrinks to a one-way "express at 0" conversion used only by the legacy reader.
-- Ring calibration (`pixel_refinement.py`, `pixel_pos_calibration.py`, `ring_driver.py`, `ring_rounds.py`): remove
-  `TTH_0` from `PARAMETER_NAMES` and every stage, `hold_two_theta_0`, `set_two_theta_0`, `calibrate_tth0`, and the
-  "held" provenance and report text. `calibrate_wave_shift` keeps what it refines today while held.
-- `mantid_peakfit_calibration.py` (deprecated, #1195): the same removals.
-- GUI and CLI: remove the `tth0` routine, the `TTH_0` table row and 2θ₀ in the result text. Keep the recipe name
-  `wavelength_tth0` as an accepted alias while recipe files are deprecated.
-- Tests that free 2θ₀ to demonstrate the degeneracy are removed; the measurements stay in `ground_truths.md`.
+**Must be shown by the implementation:** ring and peak-fit refinements give the same results before and after on
+HB2B_3510 and 4971. This is expected, because a held parameter is not fitted and adds 0 to the model.
 
-`reduce_hb2b_pyrs.py` needs no edit on `next`; reduction takes its placement from `DetectorModel`.
+## Open questions
 
-### Calibration files
+1. **May a file with a nonzero 2θ₀ still start a refinement?** The #1090 code already does this while 2θ₀ is held:
+   `set_calibration_array` (ring) and `_held_start` (peak-fit) re-express the start as the same detector at
+   2θ₀ = 0, using `DetectorModel.with_two_theta_0` at the run's median L2. Keeping it means keeping that
+   conversion; refusing means new runs start from another calibration. Facts for the choice:
+   - At the L2 used to convert, pixel 2θ and η are unchanged (below 1e-12°).
+   - At an L2 10 mm away, 2θ differs by up to about 11 mdeg per degree of 2θ₀ (HB2B_3510 reference file).
+   - That file's 2θ₀ = 1.39° moves Rot_y from 2.78° to 4.17° and Shift_x from −23.4 to −1.2 mm. The conversion
+     can give a Rot_y outside the ring stages' ±10°; whether such a start works is unverified.
+2. **Old `.nxs` files with a 2θ₀ entry** (`two_theta_0` in calibration files `next` writes today; `two_theta_zero`,
+   or `two_theta_0` after #1132, in NXstress files): refused outright, or read when the value is 0?
+3. **Order relative to #1132**, which makes NXstress write the same chain: does #1132 merge with `two_theta_0` and
+   the removal then change both, or is #1132 changed first?
 
-| Format | Write | Read |
-|---|---|---|
-| JSON (deprecated, #1196) | no `TTH_0` / `error_TTH_0` | absent or 0: ignored. Nonzero `TTH_0` (or legacy `two_theta_0`): re-expressed, with a terminal message naming the file and value. Both keys and disagreeing: refused, as today |
-| NeXus `.nxs` | chain without `two_theta_0` and `two_theta_0_errors` | exact-chain check follows; `.nxs` files with `two_theta_0` are refused and must be regenerated |
-
-- NeXus needs no legacy reader: `main` has no `.nxs` calibration code.
-- A 3.0 JSON without `TTH_0` still reduces correctly in 2.x, whose reader fills a missing value with 0.
-- **Errors after a nonzero conversion:** set all six geometry errors to −2 (unknown). The stored errors belong to the
-  old values and JSON has no covariance to transform them. λ and its error are unchanged.
-- **L2 for the conversion:** the calibration's `geometry.arm_length`; if the file has no geometry, the instrument's
-  nominal arm length. One file then always gives one set of values and one hash.
-
-### Calibration hash (#1141 / PR #1163)
-
-| | PR #1163 today | Proposed |
-|---|---|---|
-| Values and errors | 7 + 7, with `TTH_0` | 6 + 6 |
-| λ and its error | yes | yes |
-| L2 | yes | no (see below) |
-| Monochromator name | yes | yes |
-
-The [#1141 resolution of 2026-12-02](https://github.com/neutrons/PyRS/issues/1141) says neither 2θ₀ **nor L2** is
-hashed. PR #1163, including its 12-08/09 review commits and its ground-truth entry, still hashes both (17 numbers),
-and does not mention that resolution. The monochromator name (decided 12-09) is newer and stays.
-
-**#1163 should change before it merges:**
-
-1. Take 2θ₀ out of the record and hash. Otherwise 3.0 freezes a hash form that #1210 must break.
-2. Do it together with the reader's re-expression. Dropping 2θ₀ from the hash alone would give two different
-   geometries the same hash; refusing nonzero values alone would stop 2.x calibrations reducing.
-3. `set_calibration_record`'s workspace-shift branch builds a shift from `SHIFT_PARAMETERS`; it must re-express a
-   stored nonzero `TTH_0`, not skip it.
-4. Settle L2 (decision 2).
-
-Hashes written by development versions change. Those records then read as corrupt, which matches the existing "no
-back-compatibility for 3.0 development files" rule; `tests/data/HB2B_1017.h5` must be regenerated.
-
-### NeXus transformation chain (#1099 / PR #1132)
-
-The new chain is: shift_x, shift_y, rotation_z, rotation_y, rotation_x, arm_length, shift_z, arm_rotation.
-
-- The writer builds from `CALIBRATION_TRANSFORMATIONS`, so it follows the table, as does `shiftErrorFromNexus`.
-- By hand in #1132: `instrumentFromNexus` reads `two_theta_0` by name, and the error default is `[-1.0] * 7`.
-- A zero rotation is the identity, so external NeXus tools place pixels identically for 2θ₀ = 0.
-- NXstress needs no legacy reader: #1132 already rejects files without the hash.
-
-### Multi-monochromator offsets (#1090)
-
-Nothing to migrate. The joint fit was dropped (2026-11-19), and each monochromator's own calibration already holds
-2θ₀ = 0, with its offset inside Rot_y and Shift_x. Rot_y is therefore not a pure detector tilt; document that.
-A future joint fit would have to reintroduce a parameter, which needs new approval.
-
-### 2.x branches (#1175)
-
-No numerical change on `main` or `qa`: they keep applying stored `TTH_0`. A deprecation warning, or holding 2θ₀
-during 2.x refinement, would be a separate proposal.
-
-## Order of work
-
-1. Audit the production calibration directory.
-2. Approve and land the model removal and legacy re-expression, in #1163 or in a small PR that #1163 builds on.
-3. #1163 with the 6-value hash, then #1132 rebased with the shorter chain.
-4. Calibration and GUI clean-up (#1210).
-5. 3.1: remove the conversion with the JSON reader (#1206).
-
-## Decisions for the project owner
-
-| # | Decision | Recommendation |
-|---|---|---|
-| 1 | Remove 2θ₀ entirely, or only stop refining it (epic open question 4) | **Remove**, before the hash and layouts freeze |
-| 2 | Hash L2? The 12-02 resolution says no; #1163 does | **Follow 12-02 (no L2)**, or record on #1141 that it is withdrawn |
-| 3 | Nonzero 2θ₀ in a 2.x JSON: re-express, refuse (recalibrate), or keep applying | **Re-express** until 3.1. It is effectively a converter, against the epic's "no converter for 2.x calibrations"; if that rule wins, refuse. Never drop |
-| 4 | Errors after re-expression | **−2** for the six geometry parameters |
-| 5 | L2 used to re-express | **The calibration's arm length** (deterministic). The run's L2 is exact per run but gives L2-dependent values and hashes |
-| 6 | Order relative to #1163 | **Change #1163 before merging** |
-| 7 | Old `.nxs` calibrations containing `two_theta_0` | **Refuse**; regenerate |
-| 8 | 2.x behaviour | **Unchanged** |
+Also not covered by the decision: whether 3.0 still writes `TTH_0 = 0` in its (deprecated) JSON. 2.x reads a JSON
+without the key as 0.
