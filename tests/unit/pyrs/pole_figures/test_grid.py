@@ -42,16 +42,43 @@ def test_grid_steps_at_limits_accepted(chi_step: float, phi_step: float, n_point
     assert len(chi) == n_points
 
 
-def test_solid_angle_weights_cover_hemisphere() -> None:
+@pytest.mark.parametrize(("chi_step", "phi_step", "equal"), [
+    (10, 5, False), (5, 5, False), (20, 20, False), (25, 5, False), (30, 10, False), (10, 7, False), (90, 90, False),
+    (10, 5, True),
+])  # fmt: skip
+def test_grid_weights_sum_to_hemisphere(chi_step: float, phi_step: float, equal: bool) -> None:
     # Arrange
-    chi, _ = Grid(10, 5).points()
+    grid = Grid(chi_step, phi_step, equal_spacing=equal)
+    chi, _ = grid.points()
 
     # Act
-    w = solid_angle_weights(chi, chi_step=10, phi_step=5, ring_steps=np.full_like(chi, 5.0))
+    total = grid.weights(chi).sum() * np.radians(chi_step) * np.radians(phi_step)
 
     # Assert
-    # the weights integrate to the hemisphere, 2 pi, in units of the cell size
-    assert (w.sum() * np.radians(10) * np.radians(5)) == pytest.approx(2 * np.pi, rel=0.01)
+    assert total == pytest.approx(2 * np.pi, rel=1e-12)
+
+
+def test_solid_angle_weights_band_areas() -> None:
+    # Arrange: rings at 0 and 60 deg, 4 points each, and the chi 90 point
+    chi = np.r_[np.repeat([0.0, 60.0], 4), 90.0]
+    unit = np.radians(60) * np.radians(90)
+
+    # Act
+    w = solid_angle_weights(chi, rings=np.array([0.0, 60.0]), ring_steps=np.full(9, 90.0), chi_step=60, phi_step=90)
+
+    # Assert: bands 0-30, 30-75 and 75-90 deg
+    s = np.sin(np.radians([0.0, 30.0, 75.0, 90.0]))
+    want = 2 * np.pi * np.r_[np.repeat(np.diff(s)[:2] / 4, 4), np.diff(s)[2]] / unit
+    np.testing.assert_allclose(w, want, rtol=1e-12)
+
+
+def test_solid_angle_weights_off_grid_chi_raises() -> None:
+    # Arrange
+    chi = np.array([0.0, 12.5])
+
+    # Act / Assert
+    with pytest.raises(ValueError, match="need grid chi values, got 12.5 deg"):
+        solid_angle_weights(chi, rings=np.array([0.0, 10.0]), ring_steps=np.full(2, 5.0), chi_step=10, phi_step=5)
 
 
 def test_grid_describe_default() -> None:
@@ -144,7 +171,8 @@ def test_grid_weights_equal_solid_angle_weights() -> None:
     w = pf.weights(chi)
 
     # Assert
-    np.testing.assert_allclose(w, solid_angle_weights(chi, chi_step=10, phi_step=5, ring_steps=np.full_like(chi, 5.0)))
+    np.testing.assert_allclose(w, solid_angle_weights(chi, rings=pf.rings(), ring_steps=np.full_like(chi, 5.0),
+                                                      chi_step=10, phi_step=5))  # fmt: skip
 
 
 def test_equal_spacing_describe() -> None:

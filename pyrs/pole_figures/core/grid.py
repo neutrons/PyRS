@@ -20,6 +20,8 @@ from .types import FloatArray
 
 #: whole-degree phi steps that divide 360, for the equal-spacing grid (motor positions stay round numbers)
 PHI_DIVISORS = tuple(d for d in range(1, 361) if 360 % d == 0)
+#: a chi within this of a ring (deg) is on that ring, for the solid-angle weights
+RING_TOL_DEG = 1e-6
 
 
 @dataclass(frozen=True)
@@ -111,7 +113,8 @@ class Grid:
         """
         c = np.asarray(chi, float)
         steps = np.array([self.ring_phi_step(float(x)) if x < 90 - 1e-6 else self.phi_step for x in c])
-        return solid_angle_weights(c, chi_step=self.chi_step, phi_step=self.phi_step, ring_steps=steps)
+        return solid_angle_weights(c, rings=self.rings(), ring_steps=steps, chi_step=self.chi_step,
+                                   phi_step=self.phi_step)  # fmt: skip
 
     def describe(self) -> str:
         """
@@ -131,25 +134,45 @@ class Grid:
 DEFAULT_GRID = Grid()
 
 
-def solid_angle_weights(chi: FloatArray, *, chi_step: float, phi_step: float, ring_steps: FloatArray) -> FloatArray:
+def solid_angle_weights(chi: FloatArray, *, rings: FloatArray, ring_steps: FloatArray, chi_step: float,
+                        phi_step: float) -> FloatArray:  # fmt: skip
     """
-    Solid-angle weight of each grid point: cos chi, half at chi 0, and the chi 90 cap shared by its points.
+    Solid-angle weight of each grid point: its share of its ring's band on the hemisphere.
+
+    A ring's band runs between the midpoints to its neighbor rings, clipped to 0 and 90 deg, so the chi 0 ring holds a
+    half band. Its area is 2 pi (sin chi_hi - sin chi_lo), shared by the ring's points. The points at chi 90 share the
+    cap above the last ring's band. The weights sum to the hemisphere, 2 pi, for any chi_step.
 
     Args:
-        chi: Chi of each point (deg).
-        chi_step: Ring step (deg). Points within chi_step / 2 of chi 90 share the polar cap.
-        phi_step: Phi step (deg).
-        ring_steps: The phi step of each point's ring, which scales a point whose ring is stepped more coarsely than
-            ``phi_step``. On the uniform grid every entry is ``phi_step`` (:meth:`Grid.weights` fills it).
+        chi: Chi of each point (deg), each on a ring or at 90.
+        rings: Chi of each ring below 90 (deg).
+        ring_steps: The phi step of each point's ring (deg). A ring stepped by ``s`` holds ``len(arange(0, 360, s))``
+            points.
+        chi_step: Ring step (deg), for the unit of the weights.
+        phi_step: Phi step (deg), for the unit of the weights.
 
     Returns:
-        Weights in units of a chi_step x phi_step cell.
+        Weights in units of a chi_step x phi_step cell (radians squared).
+
+    Raises:
+        ValueError: If a chi is not on a ring or at 90.
+
+    Example:
+        >>> chi = np.r_[np.repeat([0.0, 45.0], 4), 90.0]
+        >>> w = solid_angle_weights(chi, rings=np.array([0.0, 45.0]), ring_steps=np.full(9, 90.0), chi_step=45,
+        ...                         phi_step=90)
+        >>> round(float(w.sum() * np.radians(45) * np.radians(90)), 6) == round(2 * np.pi, 6)
+        True
     """
-    w = np.cos(np.radians(chi)) * np.where(np.abs(chi) < 0.05, 0.5, 1.0)
-    w = w * np.asarray(ring_steps, float) / phi_step
-    cap = chi > 90 - chi_step / 2 - 1e-6
-    w[cap] = (
-        2 * np.pi * (1 - np.cos(np.radians(chi_step / 2))) / (np.radians(phi_step) * np.radians(chi_step))
-        / max(int(cap.sum()), 1)
-    )  # fmt: skip
-    return np.asarray(w, float)
+    c = np.asarray(chi, float)
+    centers = np.r_[np.sort(np.asarray(rings, float)), 90.0]
+    edges = np.radians(np.clip(np.r_[0.0, (centers[:-1] + centers[1:]) / 2, 90.0], 0.0, 90.0))
+    band = 2 * np.pi * np.diff(np.sin(edges))
+    k = np.abs(c[:, None] - centers[None, :]).argmin(axis=1)
+    off = np.abs(c - centers[k]) > RING_TOL_DEG
+    if off.any():
+        raise ValueError(f"solid-angle weights need grid chi values, got {c[off][0]:g} deg (rings {centers.tolist()})")
+    n_ring = np.array([len(np.arange(0.0, 360.0, s)) for s in np.asarray(ring_steps, float)], float)
+    pole = k == len(centers) - 1
+    n_ring[pole] = pole.sum()
+    return np.asarray(band[k] / n_ring / (np.radians(chi_step) * np.radians(phi_step)), float)
