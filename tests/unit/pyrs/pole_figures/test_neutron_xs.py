@@ -124,7 +124,6 @@ def test_parse_composition_unknown_element_raises() -> None:
 # ---------------------------------------------------------------- unknown elements and bad weights
 @pytest.mark.parametrize(("text", "match"), [
     ("Zz:10, Fe:90", "unknown element 'Zz'"),
-    ("D:10, O:90", "element 'D' is not in the neutron cross-section table"),
     ("Fe:nan", "weight percent for Fe must be a finite number of zero or more, got nan"),
     ("Fe:inf", "weight percent for Fe must be a finite number of zero or more, got inf"),
 ])  # fmt: skip
@@ -156,6 +155,19 @@ def test_element_symbol_table_form(symbol: str, want: str) -> None:
 
     # Assert
     assert got == want
+
+
+def test_mu_per_mm_heavy_water_closed_form() -> None:
+    # Arrange: D2O at 1.107 g/cm3; D is the table's 2H row (Sears 1992: 7.64 b scattering, 0.000519 b absorption)
+    composition = parse_composition("D:20.1, O:79.9")
+    n_cm3 = 1.107 / (2 * 2.0141 + 15.9994) * 6.02214076e23  # molecules per cm3
+    sigma_b = 2 * (7.64 + 0.000519 * 1.54 / 1.798) + (4.232 + 0.00019 * 1.54 / 1.798)
+
+    # Act
+    mu = mu_per_mm(composition, 1.107, 1.54)
+
+    # Assert: the weight percents are rounded to 0.1, hence 1e-3
+    assert mu == pytest.approx(n_cm3 * sigma_b * 1e-24 * 0.1, rel=1e-3)
 
 
 @pytest.mark.parametrize(("density", "wavelength"), [(float("nan"), 1.54), (7.87, float("inf"))])
