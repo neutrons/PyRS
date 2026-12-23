@@ -226,3 +226,12 @@ without renumbering.
   median over a 5° × 15° grid is 50°, at all four IN718 settings of the reference runs. With χ → 90° − χ the
   two agree to 1e-6°. Where the fix goes (`rotate_project_q`, the NXstress chain, or both) is the maintainers'
   decision. NXstress files already written would need a note or a version flag.
+- **DD-38**, 2026-12-22: deferred from the review of #1165. None of these changes a result.
+  - Sixteen pole-figure modules are over 300 lines. The largest are the Data tab presenter (917 lines), the
+    Predict tab presenter (624), `core/odf.py` (501), the plot panel (426) and `core/stl_mesh.py` (425). They
+    could be split along their sections.
+  - There is no size limit on the inputs. A very large STL mesh or run file is read whole. `SampleMesh.trace`
+    also builds its full index of point and triangle pairs before it tests them, so memory grows with the job.
+    A limit, or tracing in pieces, would turn an out-of-memory failure into a clear message.
+  - `geometry.Mount` is a plain class. It has no setters since the slit offset was removed, but its attributes
+    can still be assigned. A frozen dataclass would make that impossible.
