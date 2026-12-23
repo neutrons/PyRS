@@ -23,7 +23,6 @@ import os
 import pickle
 import sys
 import threading
-import warnings
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from contextlib import contextmanager
@@ -65,27 +64,28 @@ def n_workers(work: float, *, requested: Workers = "auto", min_work: float = MIN
 
     Args:
         work: Size of the job: orientations x Monte Carlo points x triangles.
-        requested: A positive whole number to use as it is, or "auto" (default): the HIDRA_PF_WORKERS environment
-            variable (a positive whole number), else 1 below ``min_work``, else up to MAX_WORKERS and at most half
-            the cores this process may use (the workers run at low priority).
+        requested: A positive whole number, or "auto" (default): the HIDRA_PF_WORKERS environment variable (a
+            positive whole number), else 1 below ``min_work``, else up to MAX_WORKERS and at most half the cores
+            this process may use (the workers run at low priority). A number, given or from the variable, is capped
+            at the cores this process may use (more processes than cores only add overhead).
         min_work: Jobs smaller than this run serially (default: ``MIN_PARALLEL_WORK``).
 
     Returns:
         The number of processes, 1 for serial.
 
     Raises:
-        ValueError: If requested is neither "auto" nor a positive whole number.
+        ValueError: If requested is neither "auto" nor a positive whole number, or HIDRA_PF_WORKERS is set to
+            something other than a positive whole number. The message names the value.
     """
     if requested != "auto":
         if isinstance(requested, bool) or not isinstance(requested, int) or requested < 1:
             raise ValueError(f"workers must be a positive whole number or 'auto', got {requested!r}")
-        return requested
+        return min(requested, usable_cpus())
     env = os.environ.get("HIDRA_PF_WORKERS", "").strip()
     if env:
         if env.isascii() and env.isdigit() and int(env) > 0:  # isdigit alone accepts "²", which int() refuses
-            return int(env)
-        warnings.warn(f"HIDRA_PF_WORKERS={env!r} is not a positive whole number; choosing automatically",
-                      stacklevel=2)  # fmt: skip
+            return min(int(env), usable_cpus())
+        raise ValueError(f"HIDRA_PF_WORKERS must be a positive whole number, got {env!r}")
     if work < min_work:
         return 1
     return max(1, min(MAX_WORKERS, usable_cpus() // 2))
