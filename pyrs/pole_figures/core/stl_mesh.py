@@ -30,6 +30,17 @@ import numpy.typing as npt
 
 from .types import FloatArray
 
+__all__ = [
+    "GRID_FACTOR",
+    "HIT_MERGE_REL",
+    "MESH_SIZE_RANGE_MM",
+    "RIM_TOL",
+    "SampleMesh",
+    "merge_shared_hits",
+    "moller_trumbore",
+    "read_stl",
+]
+
 GRID_FACTOR = 1.5  # grid cells per side = GRID_FACTOR * sqrt(triangles in the footprint); fastest over the fixtures
 #: crossings of one ray with the same sign closer than this fraction of the mesh size are one crossing (an edge or
 #: vertex shared by several triangles)

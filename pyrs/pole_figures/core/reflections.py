@@ -19,6 +19,17 @@ from dataclasses import dataclass
 import gemmi
 import numpy as np
 
+__all__ = [
+    "EXTINCTION_REL",
+    "MAX_HKL_INDEX",
+    "Reflection",
+    "ScatteringSite",
+    "bragg_two_theta",
+    "hkl_search_limit",
+    "miller_label",
+    "reflection_families",
+]
+
 #: the hkl search runs over -n..n in h, k and l with n = max(a, b, c) / d_min + 1. Above this n the search (n^3
 #: Python iterations) takes minutes, so it is refused: lower two_theta_max or check the cell.
 MAX_HKL_INDEX = 60

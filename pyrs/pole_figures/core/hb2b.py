@@ -11,6 +11,13 @@ Example:
 
 from pyrs.core.monosetting import MonoSetting
 
+__all__ = [
+    "HB2B_WAVELENGTHS",
+    "PHASE_PV",
+    "RUN_TITLE_PV",
+    "two_theta_allowed",
+]
+
 #: HB-2B monochromator setting -> nominal wavelength (Å), from PyRS's
 #: ``pyrs.core.monosetting.MonoSetting`` (every name, so Si511 is listed with the same wavelength as Si333). Calibrated
 #: values per run come from the data files.

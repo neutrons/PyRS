@@ -37,6 +37,17 @@ from .geometry import Mount
 from .stl_mesh import SampleMesh
 from .types import FloatArray
 
+__all__ = [
+    "DEFAULT_MC_POINTS",
+    "IntensityFactor",
+    "LOG_PREFIX",
+    "MC_SEED",
+    "PREDICTION_MC_POINTS",
+    "beam_value",
+    "gauge_points",
+    "intensity_factor",
+]
+
 MC_SEED = 3
 DEFAULT_MC_POINTS = 40_000  # Monte Carlo gauge points per orientation for a measured run, as the reference script
 #: the prediction uses half of them, as the reference script does

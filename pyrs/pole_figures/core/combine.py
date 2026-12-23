@@ -29,6 +29,14 @@ from .correction import concatenate
 from .geometry import MountConventions
 from .polefig import PolePeak
 
+__all__ = [
+    "OMEGA_TOL_DEG",
+    "Scale",
+    "check_same_mount",
+    "combine",
+    "combine_by_hkl",
+]
+
 Scale = Literal["none", "median"]
 #: parts whose omega differs by more than this are refused (the log median is used, so a restarted scan agrees to
 #: well within it)

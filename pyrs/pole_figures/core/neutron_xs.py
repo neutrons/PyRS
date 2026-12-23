@@ -29,6 +29,21 @@ from importlib import resources
 import gemmi
 import numpy as np
 
+__all__ = [
+    "AVOGADRO",
+    "DATA_PACKAGE",
+    "ElementXS",
+    "ISOTOPE_ELEMENTS",
+    "atomic_fractions",
+    "atomic_mass",
+    "check_composition",
+    "element_symbol",
+    "format_composition",
+    "mu_per_mm",
+    "parse_composition",
+    "scattering_table",
+]
+
 #: the package's data folder, found from this module's own package (core -> the package root)
 DATA_PACKAGE = __name__.rsplit(".", 2)[0] + ".data"
 #: isotope rows of the table read as elements (gemmi knows D as an element, of mass 2.0141)

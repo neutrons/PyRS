@@ -33,6 +33,37 @@ from .types import FloatArray, read_only
 
 from pyrs.core.peak_profile_utility import pseudo_voigt
 
+__all__ = [
+    "BACKGROUND_GAP_DEG",
+    "BACKGROUND_OUTER_DEG",
+    "CENTRAL_HALF_WIDTH_DEG",
+    "CENTROID_HALF_WIDTH_DEG",
+    "EDGE_MARGIN_DEG",
+    "FIND_BACKGROUND_OUTER_DEG",
+    "FIT_CENTER_SHIFT_DEG",
+    "FIT_FWHM_RANGE",
+    "FIT_MARGIN_DEG",
+    "FIT_MAX_EVALUATIONS",
+    "FIT_MIXING_START",
+    "GAP_STEP_FACTOR",
+    "MIN_FWHM_BINS",
+    "Method",
+    "PeakCandidate",
+    "PeakIntensity",
+    "SEARCH_HALF_WIDTH_DEG",
+    "WEAK_PEAK_SIGMA",
+    "WINDOW_FWHM",
+    "check_window_bins",
+    "find_peak",
+    "find_peaks",
+    "fit_peak",
+    "integrate",
+    "measure_peaks",
+    "peak_list",
+    "peak_quality",
+    "pseudo_voigt",
+]
+
 # Approved empirical parameters (PyRS docs/ground_truths.md, "Path-length-corrected pole figures"), all in deg unless
 # stated. They are the reference script's values.
 CENTRAL_HALF_WIDTH_DEG = 5.0  # only peaks this close to the arm 2theta are used (edge pixels see another volume)
