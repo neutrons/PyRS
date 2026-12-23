@@ -233,7 +233,7 @@ def test_composition_unknown_element_shows_error(presenter: MaterialPresenter) -
     line.editingFinished.emit()
 
     # Assert
-    assert "not in the neutron" in presenter.view.error_label.text()
+    assert "unknown element 'Xx'" in presenter.view.error_label.text()
     assert presenter.view.table.rowCount() == 0
 
 

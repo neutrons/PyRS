@@ -239,7 +239,8 @@ class MaterialPresenter(QObject):
         except (ValueError, RuntimeError, KeyError) as exc:
             self._reflections, self._mu_computed = [], float("nan")
             self.view.set_reflections([], checked=set(), disabled=set())
-            self.view.error_label.setText(str(exc).strip("'\""))
+            # str() of a KeyError is the key in quotes; other messages keep their quotes
+            self.view.error_label.setText(str(exc.args[0]) if isinstance(exc, KeyError) and exc.args else str(exc))
             self.view.mu_label.setText("mu: not available")
             self._store_selection()
             return
