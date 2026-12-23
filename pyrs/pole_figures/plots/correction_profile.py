@@ -18,6 +18,14 @@ from ..core.prediction import Prediction
 from .annotate import setup_line
 from .style import RING_COLORS, WARNING_TEXT
 
+__all__ = [
+    "PART_NAMES",
+    "PART_STYLES",
+    "PROFILE_FIGSIZE",
+    "correction_profile_figure",
+    "draw_correction_profile",
+]
+
 #: size (in) of the correction profile figure
 PROFILE_FIGSIZE = (12.0, 8.6)
 #: line style and width of each part, and the marker used when a ring has one point

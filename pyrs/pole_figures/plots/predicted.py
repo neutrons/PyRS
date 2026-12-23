@@ -34,6 +34,15 @@ from .annotate import add_colorbar, setup_line, view_caption
 from .polefig_cells import cells, draw_cells, pf_frame
 from .style import CORR_CMAP, CORR_TICKS, PATH_CMAP, PATH_TICKS, clip_correction, correction_norm, norm_limits
 
+__all__ = [
+    "PLANE_FIGSIZE",
+    "draw_plane",
+    "draw_predicted",
+    "plane_figure",
+    "predicted_figsize",
+    "predicted_figure",
+]
+
 #: size (in) of the plane figure
 PLANE_FIGSIZE = (13.0, 6.6)
 

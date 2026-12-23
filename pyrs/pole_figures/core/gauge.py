@@ -48,6 +48,7 @@ __all__ = [
     "beam_value",
     "gauge_points",
     "intensity_factor",
+    "path_at_gauge",
 ]
 
 MC_SEED = 3

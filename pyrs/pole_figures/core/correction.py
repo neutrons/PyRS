@@ -37,12 +37,16 @@ from .types import BoolArray, CountProgress, FloatArray, read_only
 
 __all__ = [
     "Beams",
+    "CorrectionPart",
     "DEFAULT_CUTOFF",
     "GaugeCorrections",
+    "PARTS",
+    "ZERO_TOL_DEG",
     "check_cutoff",
     "check_mu",
     "check_reference",
     "concatenate",
+    "correction_parts",
     "gauge_corrections",
     "ignored_mask",
 ]

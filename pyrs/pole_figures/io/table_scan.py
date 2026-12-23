@@ -26,6 +26,18 @@ from ..core.table_scan import PlaneScan
 from ..text import file_part
 from .retry import RETRIES, WAIT_S, write_atomic
 
+__all__ = [
+    "COLUMNS",
+    "Row",
+    "WAIT_SECONDS",
+    "WaitFor",
+    "run_title",
+    "scan_filename",
+    "table_rows",
+    "write_table_scans",
+    "write_xlsx",
+]
+
 #: column whose value says what each point waits for, and the "wait for" condition a count time is given in
 WAIT_FOR_COLUMN, VALUE_COLUMN = "Wait For", "Value"
 WaitFor = Literal["seconds"]

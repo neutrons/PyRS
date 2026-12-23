@@ -55,6 +55,13 @@ from .style import (
     TEXT_COLORS,
 )
 
+__all__ = [
+    "FIGSIZE",
+    "Transform",
+    "draw_mount",
+    "mount_figure",
+]
+
 Transform = Callable[[FloatArray], FloatArray]
 
 _MP = CRADLE_TO_PLOT

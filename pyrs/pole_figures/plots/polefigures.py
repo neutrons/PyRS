@@ -28,6 +28,16 @@ from .polefig_cells import cells, draw_cells, pf_frame
 from .polefig_interp import draw_interp
 from .style import CORR_CMAP, CORR_TICKS, SEQUENTIAL, clip_correction, correction_norm
 
+__all__ = [
+    "MARGIN_IN",
+    "METHOD_NOTES",
+    "ROW_HEIGHT_IN",
+    "draw_pole_figures",
+    "pole_figures_figsize",
+    "pole_figures_figure",
+    "rate_norm",
+]
+
 #: the intensity method of a pole figure, as the figure notes describe it (every ``core.peaks.Method``)
 METHOD_NOTES: dict[Method, str] = {
     "window": "net counts in a fixed window of +- 1.5 FWHM above a straight background",

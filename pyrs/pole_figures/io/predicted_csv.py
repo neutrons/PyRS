@@ -14,6 +14,11 @@ from ..core.prediction import Prediction
 from ..text import check_label
 from .retry import write_atomic
 
+__all__ = [
+    "COLUMNS",
+    "write_predicted_csv",
+]
+
 #: the reference script's columns, with ``plate_volume_in_gauge_mm3`` named ``sample_volume_in_gauge_mm3``
 COLUMNS = ["hkl", "two_theta", "omega", "chi", "phi", "pole_vx", "pole_vy", "pole_vz", "mean_path_mm",
            "sample_volume_in_gauge_mm3", "correction", "ignored"]  # fmt: skip

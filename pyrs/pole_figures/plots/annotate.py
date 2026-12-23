@@ -19,6 +19,13 @@ from ..core.prediction import Prediction
 from ..core.projection import ViewFrom, check_view
 from .style import norm_limits
 
+__all__ = [
+    "add_colorbar",
+    "setup_line",
+    "view_caption",
+    "vz_label",
+]
+
 
 def add_colorbar(
     fig: Figure,

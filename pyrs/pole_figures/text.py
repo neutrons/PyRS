@@ -21,6 +21,15 @@ import re
 import numpy as np
 import numpy.typing as npt
 
+__all__ = [
+    "LABEL_PATTERN",
+    "check_label",
+    "file_part",
+    "format_duration",
+    "format_matrix",
+    "parse_matrix",
+]
+
 #: a run or hkl label written to a CSV: letters, digits, space and + _ . - only (so no cell starts with = or @)
 LABEL_PATTERN = re.compile(r"[A-Za-z0-9 +_.-]+")
 

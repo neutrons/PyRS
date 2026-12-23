@@ -18,6 +18,14 @@ import uuid
 from collections.abc import Callable
 from pathlib import Path
 
+__all__ = [
+    "RETRIES",
+    "WAIT_S",
+    "retry_on_locked",
+    "temp_path",
+    "write_atomic",
+]
+
 RETRIES = 20  # attempts before a locked file's error is raised
 WAIT_S = 1.5  # wait between attempts (s)
 
