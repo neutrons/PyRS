@@ -184,3 +184,36 @@ def test_unusable_wavelength_shows_error(tmpdir, manual_reduction_window, monkey
     assert len(messages) == 1
     assert "unusable wavelength" in messages[0]
     assert str(bad_calibration) in messages[0]
+
+
+def test_is_checked_reads_qt_and_signal_states():
+    """Regression (#1122): PyQt5's Qt.CheckState is an int subclass with no `.value`"""
+    from pyrs.interface.manual_reduction.manual_reduction_viewer import ManualReductionViewer
+
+    # Arrange - what checkState() returns, then what the stateChanged signal carries
+    states = [QtCore.Qt.Checked, QtCore.Qt.Unchecked, 2, 0]
+
+    # Act
+    checked = [ManualReductionViewer._is_checked(state) for state in states]
+
+    # Assert
+    assert checked == [True, False, True, False]
+
+
+def test_is_checked_without_value_attribute(monkeypatch):
+    """Regression (#1122): PyQt5's kind of CheckState, emulated so that a Qt6-only run covers it too"""
+    from types import SimpleNamespace
+
+    from pyrs.interface.manual_reduction import manual_reduction_viewer as viewer_module
+
+    # Arrange
+    class IntCheckState(int):
+        pass
+
+    monkeypatch.setattr(viewer_module, "Qt", SimpleNamespace(CheckState=IntCheckState))
+
+    # Act
+    checked = [viewer_module.ManualReductionViewer._is_checked(IntCheckState(value)) for value in (2, 0)]
+
+    # Assert
+    assert checked == [True, False]
