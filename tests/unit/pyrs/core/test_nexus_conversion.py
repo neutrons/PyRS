@@ -130,6 +130,7 @@ def test_mask_workspace_named_from_file_name(tmp_path, monkeypatch, mask_dir_nam
         ("start_time", "2021-07-08T16:13:56.201249016"),
         ("run_title", "3x3x3 GV 2D Map - LD"),
         ("experiment_identifier", "IPTS-27771"),
+        ("run_title", "3 µm step"),
     ],
 )
 def test_split_property_keeps_whole_text_log(name, text):
