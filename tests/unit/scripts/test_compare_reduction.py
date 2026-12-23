@@ -266,6 +266,24 @@ def test_summarize_shows_nan_beside_finite_difference():
     assert f"NaN on one side only at 1 elements of {MAIN}" in text
 
 
+def test_hash_source_follows_python_content_and_names(tmp_path: Path) -> None:
+    # Arrange
+    trees = [tmp_path / name for name in ("one", "copy", "edited", "renamed")]
+    for tree in trees:
+        (tree / "pyrs" / "sub").mkdir(parents=True)
+        (tree / "pyrs" / "sub" / ("b.py" if tree.name == "renamed" else "a.py")).write_text("x = 1\n")
+    (tmp_path / "copy" / "pyrs" / "notes.txt").write_text("not code")
+    (tmp_path / "copy" / "outside.py").write_text("not in pyrs")
+    (tmp_path / "edited" / "pyrs" / "sub" / "a.py").write_text("x = 2\n")
+
+    # Act
+    one, copy, edited, renamed = (tool.hash_source(tree) for tree in trees)
+
+    # Assert
+    assert one == copy
+    assert len({one, edited, renamed}) == 3
+
+
 def _invoke(tmp_path: Path, *, work_dir: Path):
     run = tmp_path / "HB2B_1.nxs.h5"
     run.touch()

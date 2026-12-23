@@ -6,9 +6,10 @@ export, h5 files and CSVs, with each side's ``pyrs`` replaced by a tiny fake one
 import csv
 import hashlib
 import json
+import os
 import subprocess
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 import pytest
 from click.testing import CliRunner, Result
@@ -21,6 +22,7 @@ MAIN = "reduced diffraction data/main"
 OUTPUTS = ("comparison.csv", "largest.csv", "inputs.json")
 
 REDUCE = """
+import json
 from pathlib import Path
 
 import h5py
@@ -28,6 +30,8 @@ import numpy as np
 
 
 def reduce_hidra_workflow(nexus, output_dir, progressbar, *, calibration, mask, vanadium_file, project_file_name):
+    received = dict(calibration=calibration, mask=mask, vanadium=vanadium_file)
+    (Path(output_dir) / "received.json").write_text(json.dumps(received))
     with h5py.File(Path(output_dir) / project_file_name, "w") as handle:
         handle["raw data/logs/sub-runs"] = [1, 2]
         handle["raw data/logs/sx"] = [0.0, 1.0]
@@ -47,7 +51,7 @@ def _fake_tree(root: Path, body: str) -> Path:
 
 
 @pytest.fixture
-def inputs(tmp_path) -> Dict[str, Path]:
+def inputs(tmp_path: Path) -> Dict[str, Path]:
     """The run, calibration, mask and vanadium files; the fake reductions do not read them."""
     files = {
         name: tmp_path / file_name
@@ -84,8 +88,11 @@ def _read_csv(file_name: Path) -> List[Dict[str, str]]:
         return list(csv.DictReader(handle))
 
 
-def test_main_known_difference_reported(tmp_path, inputs):
+@pytest.mark.parametrize("optional", [True, False], ids=["mask_and_vanadium", "neither"])
+def test_main_known_difference_reported(tmp_path: Path, inputs: Dict[str, Path], optional: bool) -> None:
     # Arrange
+    if not optional:
+        del inputs["mask"], inputs["vanadium"]
     old = _fake_tree(tmp_path / "old_tree", REDUCE.format(last=40.0))
     new = _fake_tree(tmp_path / "new_tree", REDUCE.format(last=40.5))
     run_dir = tmp_path / "work" / "HB2B_1"
@@ -103,18 +110,45 @@ def test_main_known_difference_reported(tmp_path, inputs):
     assert (largest["category"], largest["name"], largest["status"]) == ("intensity", MAIN, "differs")
     assert (largest["sub_run"], largest["index"], largest["two_theta"]) == ("2", "1", "83.0")
     assert (largest["n_different"], largest["max_abs_diff"]) == ("1", "0.5")
+    given: Dict[str, Optional[Path]] = {name: inputs.get(name) for name in ("calibration", "mask", "vanadium")}
+    for side in ("old", "new"):
+        received = json.loads((run_dir / side / "received.json").read_text())
+        assert received == {name: None if path is None else str(path.resolve()) for name, path in given.items()}
     assert json.loads((run_dir / "HB2B_1_inputs.json").read_text()) == {
         "run": str(inputs["run"].resolve()),
-        "calibration": _expected_file(inputs["calibration"]),
-        "mask": _expected_file(inputs["mask"]),
-        "vanadium": _expected_file(inputs["vanadium"]),
-        "old": {"source_tree": str(old.resolve())},
-        "new": {"source_tree": str(new.resolve())},
+        **{name: None if path is None else _expected_file(path) for name, path in given.items()},
+        "old": {"source_tree": str(old.resolve()), "pyrs_sha256": tool.hash_source(old)},
+        "new": {"source_tree": str(new.resolve()), "pyrs_sha256": tool.hash_source(new)},
     }
+    assert tool.hash_source(old) != tool.hash_source(new)
 
 
-def test_main_git_refs_records_commits(tmp_path, inputs, monkeypatch):
+@pytest.mark.parametrize("name", ["calibration", "mask", "vanadium"])
+def test_main_input_changed_during_run_raises(tmp_path: Path, inputs: Dict[str, Path], name: str) -> None:
+    # Arrange: the second reduction rewrites one of the files it was given
+    old = _fake_tree(tmp_path / "old_tree", REDUCE.format(last=40.0))
+    argument = "vanadium_file" if name == "vanadium" else name
+    new = _fake_tree(tmp_path / "new_tree", REDUCE.format(last=40.5) + f"    Path({argument}).write_text('edited')\n")
+
+    # Act
+    result = _invoke(inputs, tmp_path / "work", _trees(old, new))
+
+    # Assert
+    assert isinstance(result.exception, RuntimeError), result.output
+    assert "changed during the reductions" in str(result.exception)
+    assert str(inputs[name]) in str(result.exception)
+    assert not any((tmp_path / "work" / "HB2B_1" / f"HB2B_1_{output}").exists() for output in OUTPUTS)
+
+
+def test_main_git_refs_records_commits(
+    tmp_path: Path, inputs: Dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     # Arrange: a repository of its own, so that the export does not depend on this checkout's refs
+    # GIT_DIR and friends (set inside hooks) override ``git -C`` and would send these commits elsewhere
+    for variable in [name for name in os.environ if name.startswith("GIT_")]:
+        monkeypatch.delenv(variable)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     repository = _fake_tree(tmp_path / "repository", REDUCE.format(last=40.0))
     git = ["git", "-C", str(repository), "-c", "user.name=test", "-c", "user.email=test@example.invalid"]
     git += ["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
@@ -144,14 +178,17 @@ def test_main_git_refs_records_commits(tmp_path, inputs, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "body",
+    "body, writes",
     [
-        "def reduce_hidra_workflow(*args, **kwargs):\n    raise RuntimeError('fake failure')\n",
-        "def reduce_hidra_workflow(*args, **kwargs):\n    pass\n",
+        ("def reduce_hidra_workflow(*args, **kwargs):\n    raise RuntimeError('fake failure')\n", False),
+        ("def reduce_hidra_workflow(*args, **kwargs):\n    pass\n", False),
+        (REDUCE.format(last=40.5) + "    raise RuntimeError('fake failure')\n", True),
     ],
-    ids=["raises", "writes_nothing"],
+    ids=["raises", "writes_nothing", "writes_then_raises"],
 )
-def test_main_failed_reduction_stale_output_raises(tmp_path, inputs, body):
+def test_main_failed_reduction_stale_output_raises(
+    tmp_path: Path, inputs: Dict[str, Path], body: str, writes: bool
+) -> None:
     # Arrange: an earlier run left every output, including the failing side's reduced file
     old = _fake_tree(tmp_path / "old_tree", REDUCE.format(last=40.0))
     new = _fake_tree(tmp_path / "new_tree", body)
@@ -167,10 +204,15 @@ def test_main_failed_reduction_stale_output_raises(tmp_path, inputs, body):
     # Assert
     assert isinstance(result.exception, RuntimeError), result.output
     assert f"reduction with {new.resolve()} failed" in str(result.exception)
-    assert not any(path.exists() for path in stale)
+    reduced, *tables = stale
+    assert not any(path.exists() for path in tables)
+    assert reduced.exists() == writes
+    assert not writes or reduced.read_bytes() != b"stale"
 
 
-def test_main_worker_imports_other_pyrs_raises(tmp_path, inputs, capfd):
+def test_main_worker_imports_other_pyrs_raises(
+    tmp_path: Path, inputs: Dict[str, Path], capfd: pytest.CaptureFixture[str]
+) -> None:
     # Arrange: the old tree has no pyrs, so its worker imports the installed one
     old = tmp_path / "empty_tree"
     old.mkdir()
@@ -184,22 +226,3 @@ def test_main_worker_imports_other_pyrs_raises(tmp_path, inputs, capfd):
     assert f"not the pyrs of {old.resolve()}" in capfd.readouterr().err
     assert not (tmp_path / "work" / "HB2B_1" / "old" / "reduced.h5").exists()
     assert not list((tmp_path / "work").rglob("*.csv"))
-
-
-def test_main_work_dir_under_hfir_raises(tmp_path, inputs, monkeypatch):
-    # Arrange
-    old = _fake_tree(tmp_path / "old_tree", REDUCE.format(last=40.0))
-    work_dir = Path("/HFIR/HB2B/pyrs-test-1178-never-created")
-
-    def reached(*args, **kwargs):
-        raise AssertionError("the guard let a reduction start under /HFIR")
-
-    monkeypatch.setattr(tool, "reduce_side", reached)  # a broken guard must not write into the archive
-
-    # Act
-    result = _invoke(inputs, work_dir, _trees(old, old))
-
-    # Assert
-    assert result.exit_code == 2, result.output
-    assert "/HFIR is read-only" in result.output
-    assert not work_dir.exists()

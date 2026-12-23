@@ -15,8 +15,9 @@ Workflow:
 3. The two project files are read with h5py (neither side's reader is used) and compared, sub-run by sub-run.
 4. ``<run>_comparison.csv`` holds one row per compared item; ``<run>_largest.csv`` and the terminal hold the
    largest differences of each category and where they are.
-5. ``<run>_inputs.json`` records what was compared: each side's ref and commit, or its source tree, the run, and
-   the calibration, mask and vanadium files with their sha256.
+5. ``<run>_inputs.json`` records what was compared: each side's ref and commit, or its source tree and the
+   sha256 of its ``pyrs/**/*.py``, the run, and the calibration, mask and vanadium files with their sha256. If
+   one of those three files changes during the reductions, no table or record is written.
 
 Example, from the repository root::
 
@@ -485,6 +486,22 @@ def describe_file(file_name: Optional[Path]) -> Optional[Dict[str, str]]:
     return {"path": str(file_name.resolve()), "sha256": digest}
 
 
+def hash_source(tree: Path) -> str:
+    """A content hash of a source tree's Python files, which needs no git.
+
+    Args:
+        tree: folder holding the ``pyrs`` package.
+
+    Returns:
+        str: sha256 over each ``pyrs/**/*.py`` file's path in the tree and content, in path order.
+    """
+    digest = hashlib.sha256()
+    for file_name in sorted(tree.glob("pyrs/**/*.py")):
+        content = hashlib.sha256(file_name.read_bytes()).hexdigest()
+        digest.update(f"{file_name.relative_to(tree).as_posix()}\0{content}\n".encode())
+    return digest.hexdigest()
+
+
 def reduce_side(
     source_root: Path,
     *,
@@ -570,12 +587,9 @@ def main(
         stale.unlink(missing_ok=True)
 
     # hashed before reducing, so that the record holds what the reductions were given
-    inputs: Dict[str, object] = {
-        "run": str(run_file.resolve()),
-        "calibration": describe_file(calibration),
-        "mask": describe_file(mask),
-        "vanadium": describe_file(vanadium),
-    }
+    files = {"calibration": calibration, "mask": mask, "vanadium": vanadium}
+    hashed = {name: describe_file(path) for name, path in files.items()}
+    inputs: Dict[str, object] = {"run": str(run_file.resolve()), **hashed}
     outputs = []
     for side, ref, source in (("old", old_ref, old_source), ("new", new_ref, new_source)):
         if source is None:
@@ -585,7 +599,7 @@ def main(
         else:
             tree = source.resolve()
             click.echo(f"{side}: source tree {tree}")
-            inputs[side] = {"source_tree": str(tree)}
+            inputs[side] = {"source_tree": str(tree), "pyrs_sha256": hash_source(tree)}
         outputs.append(
             reduce_side(
                 tree,
@@ -597,6 +611,9 @@ def main(
             )
         )
 
+    changed = [str(path) for name, path in files.items() if describe_file(path) != hashed[name]]
+    if changed:
+        raise RuntimeError(f"changed during the reductions, so the sides may differ in their inputs: {changed}")
     rows = compare_items(read_project_file(outputs[0]), read_project_file(outputs[1]))
     write_csv(table, rows)
     write_csv(largest, largest_differences(rows, top=top))
