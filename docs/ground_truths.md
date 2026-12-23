@@ -3787,7 +3787,8 @@ start.
 ## Reduction comparison, 2.x against `next` (2026-12-23, #1178)
 
 **Tool.** `tests/scripts/compare_reduction.py` reduces one raw run with each side's source in the same environment and
-compares the two project files exactly (no tolerance).
+compares the two project files exactly (no tolerance). `<run>_inputs.json`, beside the tables, records the two
+commits or source trees, the run, and the calibration, mask and vanadium with their sha256.
 
 **Project-file layout.** The sub-run numbers are the dataset `raw data/logs/sub-runs`. `raw data/sub-runs` is an empty
 group. The `main_var` datasets hold standard deviations, not variances.
