@@ -3405,6 +3405,7 @@ puts it along Q at χ = 90°. See DD-37 for what this means for the texture wind
   dependence of the scattering.
 - The unit tests check μ for Fe, Ni and Al by hand from the published cross sections. For example, Fe at
   1.54 Å gives 0.1173 /mm.
+- Deuterium (D) uses the table's 2H row.
 - The intensity factor is F = V · ⟨inside · exp(−μ(L_in + L_out))⟩, averaged over Monte Carlo points in
   the gauge parallelepiped. The correction is F(0,0)/F.
 
@@ -3420,7 +3421,7 @@ unless marked new. The last column names each one in `pyrs.pole_figures.core` as
 | Edge margin | peak at least 0.5° inside the detector | which peaks are used | `peaks.EDGE_MARGIN_DEG` |
 | `find_peak` | search ±1.0°, background 1.2–3.0°, centroid ±1.2° | peak position and FWHM | `peaks.SEARCH_HALF_WIDTH_DEG`, `peaks.FIND_BACKGROUND_OUTER_DEG`, `peaks.CENTROID_HALF_WIDTH_DEG` |
 | Background band | half width + 0.3° to + 2.5° | background level | `peaks.BACKGROUND_GAP_DEG`, `peaks.BACKGROUND_OUTER_DEG` |
-| Pseudo-Voigt fit (`method="fit"`) | span half + 2.5°, center ±1°, FWHM 0.3–3×, η 0–1 (start 0.5), at most 20,000 calls | fitted rate | `peaks.FIT_MARGIN_DEG`, `peaks.FIT_CENTER_SHIFT_DEG`, `peaks.FIT_FWHM_RANGE`, `peaks.FIT_ETA_START`, `peaks.FIT_MAX_EVALUATIONS` |
+| Pseudo-Voigt fit (`method="fit"`) | span half + 2.5°, center ±1°, FWHM 0.3–3×, mixing 0–1 (start 0.5), at most 20,000 calls | fitted rate | `peaks.FIT_MARGIN_DEG`, `peaks.FIT_CENTER_SHIFT_DEG`, `peaks.FIT_FWHM_RANGE`, `peaks.FIT_MIXING_START`, `peaks.FIT_MAX_EVALUATIONS` |
 | Live sub-run | last sub-run of 1000 s or more dropped | sub-runs used | `runs.LIVE_PLACEHOLDER_S` |
 | Short sub-run | under 10 % of the median count time dropped | sub-runs used | `runs.SHORT_FRACTION` |
 | χ, φ rounding | 0.01° | ≤ 0.005° | `polefig.ANGLE_DECIMALS` |
@@ -3430,12 +3431,25 @@ unless marked new. The last column names each one in `pyrs.pole_figures.core` as
 | Free φ at χ 90 (new, option, off) | φ axis within 0.1° of Q, ties within 1 %, lowest φ wins | planned φ | `prediction.FREE_PHI_TOL_DEG`, `prediction.TIE_REL` |
 | Equal spacing (new, option, off) | ring step = divisor of 360 nearest φ_step / cos χ | grid | `grid.Grid(equal_spacing=...)`, `grid.PHI_DIVISORS` |
 | Combine scale (option, default none) | median(reference) / median(run) | merged runs | `combine.combine(scale=...)` |
+| 2θ axis per sub-run (new, 2026-12-22) | rows agree to 0.1 of a bin | run refused above | `runs.TWO_THETA_ROW_TOL_BINS` |
+
+The fit uses PyRS's pseudo_voigt with a straight background. Its mixing is the Gaussian fraction, as in PyRS
+and Mantid. The rows of the sub-runs' 2θ axes must agree to 0.1 of a bin, or the run is refused. The owner
+chose this on 2026-12-22.
 
 Some checks only flag a run and do not change results. They flag a weak peak below net/σ = 5
 (`peaks.WEAK_PEAK_SIGMA`), an FWHM under 2 bins (`peaks.MIN_FWHM_BINS`) and peaks closer than 1.5 FWHM
 (`peaks.WINDOW_FWHM`). They also flag a density outside 0.5–25 g/cm³ (`phase.DENSITY_RANGE_G_CM3`) and a
 mesh size outside 1–1000 mm (`stl_mesh.MESH_SIZE_RANGE_MM`). A run is flagged when ω or the arm moves more
 than 0.01° during it (`runs.MOTOR_TOL_DEG`).
+
+A peak window that has lost 2θ bins is refused (`peaks.check_window_bins`). A step between kept bins above
+1.5 median steps marks a gap (`peaks.GAP_STEP_FACTOR`).
+
+**Uncertainties.** σ is the Poisson error of `main`. The window method sums it with the background line's
+error. The fit method takes it from the fit. The stored `main_var` is not used. In runs 6494 to 6497 it is
+about 36 to 40 in nearly every bin, whatever `main` is. The scatter of the background about a fitted line
+matches √`main` to within 8 to 24%. The maintainers are asked what `main_var` holds.
 
 Tests: unit in `tests/unit/pyrs/pole_figures/`, integration in `tests/integration/test_pole_figures_*.py`.
 A 13-sub-run subset of one reduced run (`tests/data/pole_figures/hb2b/`) runs in CI. The full-run tests skip
