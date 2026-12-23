@@ -173,7 +173,8 @@ def test_read_bad_label_raises(tmp_path, label):
         ('{"0": 5}', "peak '0': expected an object, got int"),
         ('{"a": {"peak_range": [1, 2], "peak_label": "x", "d0": 1}, "a": {}}', "key 'a' appears more than once"),
         (b"\xff\xfe\x00bad", "not valid UTF-8"),
-        ("[" * 100_000 + "]" * 100_000, "cannot be parsed as JSON"),
+        # from Python 3.14 the nesting limit follows the stack size: unclosed, to be as deep as the size limit allows
+        ("[" * 999_999, "cannot be parsed as JSON"),
         ('{"0": {"peak_range": [1, 2], "peak_label": "x", "d0": ' + "9" * 5000 + "}}", "cannot be parsed as JSON"),
         ('{"0": {"peak_range": [1, 2], "peak_label": "x", "d0": ' + "9" * 400 + "}}", "integer too large"),
     ],

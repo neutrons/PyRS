@@ -157,7 +157,7 @@ def continue_rounds(
     earlier = list(calibration.extraction_rounds or [])  # e.g. a GUI recipe with "iterate" twice
     start = calibration.start  # later rounds start where the previous one ended: keep where this began
     calibration.iterate(passes=passes, polish=polish)
-    rounds = [dict(_round_record(len(earlier) + 1, calibration), start=start)]
+    rounds: List[Dict[str, Any]] = [dict(_round_record(len(earlier) + 1, calibration), start=start)]
     converged: Optional[bool] = None
     for number in range(2, max_rounds + 1):
         values = calibration.calibration_array.copy()
