@@ -23,7 +23,7 @@ from pyrs.core.monosetting import MonoSetting
 from pyrs.core.workspaces import HidraWorkspace
 from tests.util.workspace_helpers import make_minimal_HidraWorkspace
 
-SHIFT = DENEXDetectorShift(-0.0154027, -0.00255874, -0.0445212, 0.0642667, -0.254056, 0.16946, 0.85294)
+SHIFT = DENEXDetectorShift(-0.0154027, -0.00255874, -0.0445212, 0.0642667, -0.254056, 0.16946, 0.0)
 ERROR = DENEXDetectorShift(9.889e-05, 0.001167, 0.00026, 0.188275, 0.322219, 0.010681, DEFAULT_ERROR)
 
 
@@ -54,7 +54,7 @@ def test_hash_ignores_source_and_status():
     assert in_session.same_calibration_as(from_file)
 
 
-@pytest.mark.parametrize("field, zeros", [("values", (0.0,) * 7), ("errors", (0.0,) * 7), ("wavelength_error", 0.0)])
+@pytest.mark.parametrize("field, zeros", [("values", (0.0,) * 6), ("errors", (0.0,) * 6), ("wavelength_error", 0.0)])
 def test_negative_zero_is_zero(field, zeros):
     """-0.0 and 0.0 are the same number, so the same calibration, although their bytes differ (#1163 review)"""
     # Arrange
@@ -81,7 +81,7 @@ def test_equality_is_identity():
 
 
 def test_hash_format_is_fixed():
-    """The hash is a file contract (project files, NXstress): 17 little-endian float64 in a fixed order, then the
+    """The hash is a file contract (project files, NXstress): 15 little-endian float64 in a fixed order, then the
     monochromator setting's name in ASCII; it never changes"""
     # Arrange
     calibration = _refined()
@@ -89,7 +89,7 @@ def test_hash_format_is_fixed():
     numbers += (calibration.wavelength, calibration.wavelength_error, calibration.l2)
 
     # Act
-    expected = hashlib.sha256(struct.pack("<17d", *numbers) + b"Si422").hexdigest()
+    expected = hashlib.sha256(struct.pack("<15d", *numbers) + b"Si422").hexdigest()
 
     # Assert
     assert calibration.content_hash == expected
@@ -101,7 +101,7 @@ def test_hash_format_is_fixed():
 
 def test_monochromator_is_part_of_the_hash():
     """Si333 and Si511 share the nominal wavelength 1.452 A, but not their true ones: their nominal calibrations are
-    the same 17 numbers and still different calibrations (#1163 review)"""
+    the same 15 numbers and still different calibrations (#1163 review)"""
     # Arrange
     si333 = nominal_calibration(MonoSetting.Si333, l2=0.985)
 
@@ -125,9 +125,9 @@ def test_mono_must_be_a_setting_raises():
         _refined(mono="Si422")
 
 
-@pytest.mark.parametrize("index", range(17))
+@pytest.mark.parametrize("index", range(15))
 def test_any_changed_number_changes_hash(index):
-    """Each of the 17 hashed numbers (7 values, 7 errors, wavelength, its error, L2) is part of the identity"""
+    """Each of the 15 hashed numbers (6 values, 6 errors, wavelength, its error, L2) is part of the identity"""
     # Arrange
     base = _refined()
     numbers = list(base.values + base.errors + (base.wavelength, base.wavelength_error, base.l2))
@@ -136,11 +136,11 @@ def test_any_changed_number_changes_hash(index):
     # Act
     changed = dataclasses.replace(
         base,
-        values=tuple(numbers[:7]),
-        errors=tuple(numbers[7:14]),
-        wavelength=numbers[14],
-        wavelength_error=numbers[15],
-        l2=numbers[16],
+        values=tuple(numbers[:6]),
+        errors=tuple(numbers[6:12]),
+        wavelength=numbers[12],
+        wavelength_error=numbers[13],
+        l2=numbers[14],
     )
 
     # Assert
@@ -190,8 +190,8 @@ def test_nominal_calibration_values(mono):
     nominal = nominal_calibration(mono, l2=0.985)
 
     # Assert
-    assert nominal.values == (0.0,) * 7
-    assert nominal.errors == (DEFAULT_ERROR,) * 7
+    assert nominal.values == (0.0,) * 6
+    assert nominal.errors == (DEFAULT_ERROR,) * 6
     assert (nominal.wavelength, nominal.wavelength_error) == (float(mono), DEFAULT_ERROR)
     assert (nominal.l2, nominal.source, nominal.status) == (0.985, CalibrationSource.NONE, None)
 
@@ -423,4 +423,23 @@ def test_fractional_status_raises():
             mono=MonoSetting.Si422,
             source=CalibrationSource.FILE,
             status=1.7,
+        )
+
+
+def test_from_shift_nonzero_two_theta_0_raises():
+    """A 2theta_0 moves pixels but is not in the record or its hash, so no record can be built with one (#1197)"""
+    # Arrange
+    shift = DENEXDetectorShift(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.85)
+
+    # Act / Assert
+    with pytest.raises(ValueError, match="2theta_0 .* is 0.85 degrees"):
+        AppliedCalibration.from_shift(
+            shift,
+            ERROR,
+            wavelength=1.53,
+            wavelength_error=DEFAULT_ERROR,
+            l2=0.985,
+            mono=MonoSetting.Si422,
+            source=CalibrationSource.WORKSPACE,
+            status=None,
         )

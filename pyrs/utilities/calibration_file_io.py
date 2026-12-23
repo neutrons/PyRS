@@ -1,7 +1,7 @@
 # Class providing a series of static methods to work with files
 from pyrs.utilities import checkdatatypes
 from pyrs.core.calibration_errors import usable_errors
-from pyrs.core.calibration_parameters import SHIFT_PARAMETERS
+from pyrs.core.calibration_parameters import SHIFT_PARAMETERS, check_no_two_theta_0
 from pyrs.core.instrument_geometry import DENEXDetectorShift, DENEXDetectorGeometry
 import json
 import math
@@ -174,10 +174,11 @@ def undetermined_errors(calibration_file_name: str) -> List[str]:
 
     Raises:
         ValueError: If the file cannot be applied (:func:`read_calibration_file`), or an error is a negative other
-            than -1 or -2.
+            than -1 or -2, or the file has a 2theta_0 other than 0.
         RuntimeError: If it cannot be read as a calibration.
     """
-    _, shift_error, _, wavelength_error, _ = read_calibration_file(calibration_file_name)
+    shift, shift_error, _, wavelength_error, _ = read_calibration_file(calibration_file_name)
+    check_no_two_theta_0(shift.two_theta_0, where=str(calibration_file_name))
     errors = dict(shift_error.convert_to_dict(), Lambda=float(wavelength_error))
     return usable_errors(errors, where=str(calibration_file_name))[1]
 

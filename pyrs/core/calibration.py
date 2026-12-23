@@ -1,7 +1,8 @@
 """
 The calibration a reduction applied, as one immutable record with an identity (#1141).
 
-A calibration is the detector shift, rotations and 2theta_0 (`DENEXDetectorShift`), their errors, the
+A calibration is the detector shift and rotations (`DENEXDetectorShift` without 2theta_0, which must be 0), their
+errors, the
 wavelength and its error, the sample-to-detector distance L2 reduction used, and the monochromator setting (Si333
 and Si511 share a nominal wavelength, but not their true ones). Two calibrations are the same
 **if and only if** their content hashes are equal, and the record is the one place that decides it: callers
@@ -35,7 +36,7 @@ from typing import TYPE_CHECKING, Any, Dict, Iterable, Mapping, Optional, Tuple
 
 from pyrs.core.calibration_source import CalibrationSource
 from pyrs.core.calibration_errors import DEFAULT_ERROR, UNKNOWN_ERROR, check_error
-from pyrs.core.calibration_parameters import SHIFT_PARAMETERS
+from pyrs.core.calibration_parameters import RECORD_PARAMETERS, check_no_two_theta_0
 from pyrs.core.calibration_status import exit_code
 from pyrs.core.detector_model import from_shift, to_shift
 from pyrs.core.instrument_geometry import DENEXDetectorShift, HidraSetup
@@ -55,7 +56,7 @@ __all__ = [
 ]
 
 
-_N_PARAMETERS = len(SHIFT_PARAMETERS)
+_N_PARAMETERS = len(RECORD_PARAMETERS)
 
 
 # eq=False: whether two records are the same calibration is decided by their hashes alone
@@ -68,7 +69,7 @@ class AppliedCalibration:
     built, so its hash cannot go stale. Compare two with :meth:`same_calibration_as`; ``==`` is identity.
 
     Attributes:
-        values: Shift_x, Shift_y, Shift_z, Rot_x, Rot_y, Rot_z, TTH_0 (m and degrees).
+        values: Shift_x, Shift_y, Shift_z, Rot_x, Rot_y, Rot_z (m and degrees).
         errors: Their errors: >= 0, or -1 (not refined) / -2 (unknown).
         wavelength: The wavelength reduction used (angstrom).
         wavelength_error: Its error: >= 0, -1 or -2.
@@ -133,7 +134,7 @@ class AppliedCalibration:
         """A record from a detector shift and its errors.
 
         Args:
-            shift: Detector shift, rotations and 2theta_0.
+            shift: Detector shift and rotations; its 2theta_0 must be 0.
             shift_error: Their errors (>= 0, -1 or -2).
             wavelength: Wavelength (angstrom).
             wavelength_error: Its error.
@@ -147,14 +148,15 @@ class AppliedCalibration:
 
         Raises:
             TypeError: If `shift` or `shift_error` is not a DENEXDetectorShift.
-            ValueError: If a value breaks the record's rules (see the class).
+            ValueError: If `shift` has a 2theta_0 other than 0, or a value breaks the record's rules (see the class).
         """
         for name, value in (("shift", shift), ("shift_error", shift_error)):
             if not isinstance(value, DENEXDetectorShift):
                 raise TypeError(f"{name} must be a DENEXDetectorShift, got {type(value).__name__}")
+        check_no_two_theta_0(shift.two_theta_0, where=shift.calibration_file or f"calibration from {source.value}")
         return cls(
-            values=tuple(float(v) for v in from_shift(shift)),
-            errors=tuple(float(e) for e in from_shift(shift_error)),
+            values=tuple(float(v) for v in from_shift(shift)[:_N_PARAMETERS]),
+            errors=tuple(float(e) for e in from_shift(shift_error)[:_N_PARAMETERS]),
             wavelength=float(wavelength),
             wavelength_error=float(wavelength_error),
             l2=float(l2),
@@ -201,7 +203,7 @@ class AppliedCalibration:
         wavelength, wavelength_error = _workspace_wavelength(instrument.get_wavelength(None), mono)
         return cls.from_shift(
             instrument.geometry_shift,
-            DENEXDetectorShift(*([UNKNOWN_ERROR] * _N_PARAMETERS)),
+            DENEXDetectorShift(*([UNKNOWN_ERROR] * _N_PARAMETERS), tth_0=DEFAULT_ERROR),
             wavelength=wavelength,
             wavelength_error=wavelength_error,
             l2=l2,
@@ -212,20 +214,20 @@ class AppliedCalibration:
 
     @property
     def shift(self) -> DENEXDetectorShift:
-        """The detector shift, rotations and 2theta_0, as a new object each time."""
-        return to_shift(self.values)
+        """The detector shift and rotations, with 2theta_0 = 0, as a new object each time."""
+        return to_shift((*self.values, 0.0))
 
     @property
     def shift_error(self) -> DENEXDetectorShift:
         """Their errors, as a new object each time."""
-        return to_shift(self.errors)
+        return to_shift((*self.errors, DEFAULT_ERROR))  # 2theta_0 is never refined
 
     @property
     def content_hash(self) -> str:
-        """The calibration's identity: sha256 of its 17 numbers as little-endian float64, in a fixed order, followed
+        """The calibration's identity: sha256 of its 15 numbers as little-endian float64, in a fixed order, followed
         by the monochromator setting's name in ASCII (e.g. ``Si333``).
 
-        The order is the 7 values, their 7 errors, the wavelength, its error and L2. The monochromator setting is
+        The order is the 6 values, their 6 errors, the wavelength, its error and L2. The monochromator setting is
         hashed because two settings can share a nominal wavelength (Si333 and Si511) but not their true ones. The
         source, the status and the file it came from are not hashed: they say where a calibration came from, not
         what it is.

@@ -15,7 +15,7 @@ from mantid.kernel import Logger
 
 from pyrs.core.calibration_source import CalibrationSource, LambdaSource
 from pyrs.core.calibration_errors import usable_errors
-from pyrs.core.calibration_parameters import SHIFT_PARAMETERS
+from pyrs.core.calibration_parameters import SHIFT_PARAMETERS, check_no_two_theta_0
 from pyrs.core.calibration_status import exit_code
 from pyrs.utilities import checkdatatypes
 from pyrs.utilities.convertdatatypes import to_float, to_int
@@ -182,8 +182,8 @@ class HidraSetup:
         ValueError
             if it is neither a .json nor a .nxs file, a NeXus file would be applied differently, or a JSON file
             gives no wavelength (``Lambda``, #1098: reduction must not apply 0), or its status is not a whole number from
-            -1 to 4, or an error is a negative other than -1 or -2 (each naming the file). A NaN or infinite error is
-            taken as -2 (unknown), with a warning.
+            -1 to 4, or an error is a negative other than -1 or -2, or its 2theta_0 is not 0 (#1197) (each naming the
+            file). A NaN or infinite error is taken as -2 (unknown), with a warning.
         OSError
             if a .nxs file is not HDF5 (as a malformed .json raises its JSON error)
         """
@@ -192,6 +192,7 @@ class HidraSetup:
         shift, shift_error, wave_length, wave_length_error, status = calibration_file_io.read_calibration_file(
             calibration_file
         )
+        check_no_two_theta_0(shift.two_theta_0, where=str(calibration_file))
         try:
             calibration_status = exit_code(status)
         except (TypeError, ValueError, OverflowError) as unusable:
