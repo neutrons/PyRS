@@ -51,6 +51,19 @@ def handle_export_dialog(folder):
     dialog.accept()
 
 
+def assert_progress_update_shows_fit(window):
+    """Run the progress handler once, directly, and check what it shows. The window's timer calls it only every
+    10 s, so whether it ran during a test depended on the speed of the machine (#1223)."""
+    summary = window.calib_summary
+    summary.rmse_lineEdit.clear()
+    summary.delta_tth_lineEdit.clear()
+
+    window.peak_lines_setup.progress_update()
+
+    assert summary.rmse_lineEdit.text() == "{0:3f}".format(window.controller.rmse)
+    assert summary.delta_tth_lineEdit.text() == "{0:4f}".format(window.controller.r_sum)
+
+
 def test_detector_calibration(calibration_window, tmp_path, export_settings):
     window, qtbot = calibration_window
     window.show()
@@ -102,13 +115,16 @@ def test_detector_calibration(calibration_window, tmp_path, export_settings):
     # the recipe's max nfev (3) stops the fit early (status 0), and Export refuses an unconverged
     # calibration; give it enough evaluations to converge
     window.calib_summary.neval_lineEdit.setText("100")
+    # a progress report before the first refinement step has no history to plot and no fit to show (#1223)
+    shown = window.calib_summary.rmse_lineEdit.text()
+    window.peak_lines_setup.progress_update()
+    assert window.controller.rmse is None and window.calib_summary.rmse_lineEdit.text() == shown
+    summary_table = window.calib_summary._cal_summary_table
+    n_columns = summary_table.columnCount()
     qtbot.mouseClick(window.peak_lines_setup.calibrate, QtCore.Qt.LeftButton)
-    qtbot.wait(wait)
-
-    qtbot.wait(wait)
-    while not window.peak_lines_setup.calibrate.isEnabled():
-        print(window.peak_lines_setup.calibrate.isEnabled())
-        qtbot.wait(wait)
+    qtbot.waitUntil(window.peak_lines_setup.calibrate.isEnabled, timeout=120000)
+    assert summary_table.columnCount() > n_columns  # the recipe's result columns were added
+    assert_progress_update_shows_fit(window)
 
     # Write export/calibration files under pytest's tmp_path
     export_recipe_path = str(tmp_path / "HB2B_test_export.json")
@@ -211,6 +227,7 @@ def test_ring_based_calibration_uses_driver_defaults(calibration_window, tmp_pat
     qtbot.waitUntil(lambda: window.model._ring_calibration is not None, timeout=120000)
     qtbot.mouseClick(setup.calibrate, QtCore.Qt.LeftButton)
     qtbot.waitUntil(lambda: setup.calibrate.isEnabled() and window.model.rmse is not None, timeout=120000)
+    assert_progress_update_shows_fit(window)
     qtbot.wait(wait)
 
     # picked ring points and rejected strips on the 2D view, with their descriptions on hover
