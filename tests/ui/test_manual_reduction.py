@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from qtpy import QtCore
 import os
 import pytest
@@ -5,6 +6,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 from pyrs.interface.manual_reduction import manualreductionwindow  # noqa E402
+from pyrs.interface.manual_reduction import manual_reduction_viewer as viewer_module  # noqa E402
 
 pytestmark = [pytest.mark.gui, pytest.mark.integration]
 
@@ -214,3 +216,31 @@ def test_unusable_calibration_is_reported(tmp_path, manual_reduction_window, mon
     # Assert
     assert len(messages) == 1
     assert "no wavelength" in messages[0]
+
+
+def test_is_checked_reads_qt_and_signal_states():
+    """Regression (#1122): PyQt5's Qt.CheckState is an int subclass with no `.value`"""
+    # Arrange - what checkState() returns, then what the stateChanged signal carries
+    states = [QtCore.Qt.Checked, QtCore.Qt.Unchecked, 2, 0]
+
+    # Act
+    checked = [viewer_module.ManualReductionViewer._is_checked(state) for state in states]
+
+    # Assert
+    assert checked == [True, False, True, False]
+
+
+def test_is_checked_without_value_attribute(monkeypatch):
+    """Regression (#1122): PyQt5's kind of CheckState, emulated so that a Qt6-only run covers it too"""
+
+    # Arrange
+    class IntCheckState(int):
+        pass
+
+    monkeypatch.setattr(viewer_module, "Qt", SimpleNamespace(CheckState=IntCheckState))
+
+    # Act
+    checked = [viewer_module.ManualReductionViewer._is_checked(IntCheckState(value)) for value in (2, 0)]
+
+    # Assert
+    assert checked == [True, False]
