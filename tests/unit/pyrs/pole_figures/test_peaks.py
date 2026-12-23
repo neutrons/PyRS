@@ -14,6 +14,7 @@ from pyrs.pole_figures.core.peaks import (
     integrate,
     measure_peaks,
     peak_quality,
+    pseudo_voigt,
 )
 from pyrs.pole_figures.core.runs import RunData
 from tests.util.pole_figures_helpers import synthetic_run_data
@@ -72,6 +73,43 @@ def test_integrate_sigma_matches_poisson_scatter() -> None:
 
     # Assert: the scatter of 400 draws is known to about 4%, so 15% is a clear miss
     assert np.median(out[:, 1]) == pytest.approx(out[:, 0].std(ddof=1), rel=0.15)
+
+
+@pytest.mark.parametrize("mixing", [0.0, 0.25])
+def test_fit_peak_sigma_matches_poisson_scatter(mixing: float) -> None:
+    # Arrange: 300 Poisson draws of a mostly Lorentzian peak, as HB-2B's are (fitted mixing 0.06 to 0.27, many
+    # sub-runs at 0); a correct sigma equals the scatter of the fitted areas
+    rng = np.random.default_rng(11)
+    draws = rng.poisson(pseudo_voigt(X, 200.0, 0.6, mixing, 90.0) + 20.0, (300, X.size)).astype(float)
+
+    # Act
+    out = np.array([fit_peak(X, y, center=90.0, fwhm=0.6, half_width=0.9) for y in draws])
+
+    # Assert: the scatter of 300 draws is known to about 4%, so 15% is a clear miss
+    assert np.median(out[:, 1]) == pytest.approx(out[:, 0].std(ddof=1), rel=0.15)
+
+
+@pytest.mark.parametrize("mixing", [0.0, 0.3, 1.0])
+def test_pseudo_voigt_area_is_intensity(mixing: float) -> None:
+    # Arrange
+    x = np.linspace(0.0, 200.0, 400_001)
+
+    # Act
+    area = np.trapezoid(pseudo_voigt(x, 50.0, 0.5, mixing, 100.0), x)
+
+    # Assert: the Lorentzian tails beyond +-100 FWHM/2 hold about 0.3% of its area
+    assert area == pytest.approx(50.0, rel=0.004 * (1 - mixing) + 1e-9)
+
+
+def test_pseudo_voigt_mixing_is_gaussian_fraction() -> None:
+    # Arrange: at the center a unit-area Gaussian is 0.939 / FWHM high and a Lorentzian 0.637 / FWHM
+    fwhm = 2.0
+
+    # Act
+    heights = [float(pseudo_voigt(np.array([0.0]), 1.0, fwhm, m, 0.0)[0]) for m in (1.0, 0.0)]
+
+    # Assert
+    assert heights == [pytest.approx(2 * np.sqrt(np.log(2) / np.pi) / fwhm), pytest.approx(2 / (np.pi * fwhm))]
 
 
 def test_integrate_without_background_bins_raises() -> None:

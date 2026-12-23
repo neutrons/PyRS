@@ -31,6 +31,8 @@ from scipy.optimize import curve_fit
 from .runs import RunData
 from .types import FloatArray, read_only
 
+from pyrs.core.peak_profile_utility import pseudo_voigt
+
 # Approved empirical parameters (PyRS docs/ground_truths.md, "Path-length-corrected pole figures"), all in deg unless
 # stated. They are the reference script's values.
 CENTRAL_HALF_WIDTH_DEG = 5.0  # only peaks this close to the arm 2theta are used (edge pixels see another volume)
@@ -44,7 +46,7 @@ BACKGROUND_OUTER_DEG = 2.5  # integrate: the background band ends this far outsi
 FIT_MARGIN_DEG = 2.5  # fit_peak: the fit range extends this far outside the window
 FIT_CENTER_SHIFT_DEG = 1.0  # fit_peak: the fitted center stays within this of the summed peak's center
 FIT_FWHM_RANGE = (0.3, 3.0)  # fit_peak: the fitted FWHM stays within these multiples of the summed peak's FWHM
-FIT_ETA_START = 0.5  # fit_peak: starting Lorentzian fraction (bounded to 0 to 1)
+FIT_MIXING_START = 0.5  # fit_peak: starting pseudo-Voigt mixing, the Gaussian fraction (bounded to 0 to 1)
 FIT_MAX_EVALUATIONS = 20_000  # fit_peak: curve_fit's limit on function calls; a fit that hits it is a failed fit
 # Flags only (the values are still used)
 WEAK_PEAK_SIGMA = 5.0  # a summed peak below this net/sigma is flagged as weak (it is still used)
@@ -159,20 +161,16 @@ def integrate(x: FloatArray, y: FloatArray, *, center: float, half_width: float)
     return net, float(np.sqrt(max(net, 0) + bgv))
 
 
-def _pv(t: FloatArray, a: float, x0: float, f: float, eta: float, b0: float, b1: float, c: float) -> FloatArray:
-    g = np.exp(-4 * np.log(2) * ((t - x0) / f) ** 2) * 2 * np.sqrt(np.log(2) / np.pi) / f
-    lo = 2 / (np.pi * f) / (1 + 4 * ((t - x0) / f) ** 2)
-    return np.asarray(a * (eta * lo + (1 - eta) * g) + b0 + b1 * (t - c))
-
-
 def fit_peak(x: FloatArray, y: FloatArray, *, center: float, fwhm: float, half_width: float) -> tuple[float, float]:
     """
     Peak area from a pseudo-Voigt plus linear background fit, with Poisson weights.
 
-    The fit range is ``|x - center| < half_width + FIT_MARGIN_DEG`` (2.5 deg). The center is bounded to center +-
-    ``FIT_CENTER_SHIFT_DEG`` (1 deg), the FWHM to ``FIT_FWHM_RANGE`` (0.3 to 3) times ``fwhm`` and the Lorentzian
-    fraction to 0 to 1, starting at ``FIT_ETA_START`` (0.5). A fit that needs more than ``FIT_MAX_EVALUATIONS``
-    calls has failed.
+    The model is PyRS's: :func:`pseudo_voigt` (PyRS ``PeakShape.PSEUDOVOIGT``) plus a straight line
+    (``BackgroundFunction.LINEAR``), here written about the window center. The fit range is
+    ``|x - center| < half_width + FIT_MARGIN_DEG`` (2.5 deg). The center is bounded to center +-
+    ``FIT_CENTER_SHIFT_DEG`` (1 deg), the FWHM to ``FIT_FWHM_RANGE`` (0.3 to 3) times ``fwhm`` and the mixing (the
+    Gaussian fraction) to 0 to 1, starting at ``FIT_MIXING_START`` (0.5). A fit that needs more than
+    ``FIT_MAX_EVALUATIONS`` calls, or whose area has no finite error, has failed.
 
     Args:
         x: 2theta of the bins (deg).
@@ -194,19 +192,22 @@ def fit_peak(x: FloatArray, y: FloatArray, *, center: float, fwhm: float, half_w
     b0 = float(np.median(v[edge])) if edge.any() else float(np.min(v))
     a0 = max(float((v[~edge] - b0).sum()) * bw, 1.0)
     fw_lo, fw_hi = FIT_FWHM_RANGE
-    p0 = [a0, c, fw, FIT_ETA_START, b0, 0.0]
+    p0 = [a0, c, fw, FIT_MIXING_START, b0, 0.0]
     lb = [-np.inf, c - FIT_CENTER_SHIFT_DEG, fw_lo * fw, 0.0, -np.inf, -np.inf]
     ub = [np.inf, c + FIT_CENTER_SHIFT_DEG, fw_hi * fw, 1.0, np.inf, np.inf]
     try:
 
-        def model(tt: FloatArray, a: float, x0: float, f: float, eta: float, b0_: float, b1: float) -> FloatArray:
-            return _pv(tt, a, x0, f, eta, b0_, b1, c)
+        def model(tt: FloatArray, a: float, x0: float, f: float, mix: float, b0_: float, b1: float) -> FloatArray:
+            return np.asarray(pseudo_voigt(tt, a, f, mix, x0) + b0_ + b1 * (tt - c))
 
         p, cov = curve_fit(model, t, v, p0=p0, sigma=np.sqrt(np.maximum(v, 1.0)), absolute_sigma=False,
                            bounds=(lb, ub), maxfev=FIT_MAX_EVALUATIONS)  # fmt: skip
-        return float(p[0] / bw), float(np.sqrt(cov[0, 0]) / bw)
     except (RuntimeError, ValueError, np.linalg.LinAlgError):  # the fit did not converge: NaN, so the point is ignored
         return np.nan, np.nan
+    err = float(np.sqrt(cov[0, 0]))
+    if not np.isfinite(err):  # curve_fit could not estimate the error (a singular fit): a failed fit
+        return np.nan, np.nan
+    return float(p[0] / bw), err / bw
 
 
 def peak_quality(x: FloatArray, ysum: FloatArray, *, center: float, fwhm: float, hkl: str,
