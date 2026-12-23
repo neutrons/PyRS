@@ -35,21 +35,31 @@ import numpy as np
 
 from .types import BoolArray, FloatArray
 
-# Paths and log names in a reduced (pyRS) project file: the strings of pyrs.dataobjects.constants.HidraConstants.
-LOGS_PATH = "raw data/logs"
-REDUCED_MAIN_PATH = "reduced diffraction data/main"
-REDUCED_2THETA_PATH = "reduced diffraction data/2theta"
-WAVELENGTH_PATH = "instrument/monochromator setting/wave length"
-DURATION_LOG = "sub-run duration"
-SUB_RUNS_LOG = "sub-runs"
-POSITION_KEYS = ("vx", "vy", "vz")  # optional logs: the gauge position in the sample (STL) frame, mm
+from pyrs.dataobjects.constants import HidraConstants
+
+# Paths and log names in a reduced (pyRS) project file, from HidraConstants.
+LOGS_PATH = f"{HidraConstants.RAW_DATA}/{HidraConstants.SAMPLE_LOGS}"
+REDUCED_MAIN_PATH = f"{HidraConstants.REDUCED_DATA}/{HidraConstants.REDUCED_MAIN}"
+REDUCED_2THETA_PATH = f"{HidraConstants.REDUCED_DATA}/{HidraConstants.TWO_THETA}"
+WAVELENGTH_PATH = f"{HidraConstants.INSTRUMENT}/{HidraConstants.MONO}/{HidraConstants.WAVELENGTH}"
+DURATION_LOG = HidraConstants.SUB_RUN_DURATION
+SUB_RUNS_LOG = HidraConstants.SUB_RUNS
+POSITION_KEYS = tuple(HidraConstants.SAMPLE_COORDINATE_NAMES)  # optional logs: the gauge position in the sample frame
+CHI_LOG = HidraConstants.CHI
+PHI_LOG = HidraConstants.PHI
+OMEGA_LOG = HidraConstants.OMEGA
+ARM_TWO_THETA_LOG = HidraConstants.ARM_TWO_THETA
+SLIT_X_LOG = HidraConstants.INCIDENT_SLIT_X_GAP
+SLIT_Y_LOG = HidraConstants.INCIDENT_SLIT_Y_GAP
+TITLE_LOG = "run_title"
 
 LIVE_PLACEHOLDER_S = 1000.0  # a live file's last (counting) sub-run carries a placeholder duration at or above this
 MOTOR_TOL_DEG = 0.01  # omega or the arm 2theta moving more than this during a run is reported
 SHORT_FRACTION = 0.1  # sub-runs shorter than this fraction of the median count time are skipped
 #: the 2theta rows of the sub-runs used may differ by at most this fraction of a bin (owner's choice, #1165 review)
 TWO_THETA_ROW_TOL_BINS = 0.1
-LOG_KEYS = ("chi", "phi", "omega", "2theta", DURATION_LOG, SUB_RUNS_LOG, "ISR:X:Gap", "ISR:Y:Gap")
+MOTOR_LOGS = (CHI_LOG, PHI_LOG, OMEGA_LOG, ARM_TWO_THETA_LOG)
+LOG_KEYS = (*MOTOR_LOGS, DURATION_LOG, SUB_RUNS_LOG, SLIT_X_LOG, SLIT_Y_LOG)
 
 
 @dataclass(kw_only=True)
@@ -225,7 +235,7 @@ def read_run(path: str | Path) -> RunData:
     if not (np.isfinite(lam) and 0.5 <= lam <= 5.0):
         raise ValueError(f"{path.name}: wavelength {lam} A is not a valid HB-2B wavelength (0.5 to 5 A)")
     t = d[DURATION_LOG]
-    valid = np.isfinite(t) & np.all([np.isfinite(d[k]) for k in ("chi", "phi", "omega", "2theta")], axis=0)
+    valid = np.isfinite(t) & np.all([np.isfinite(d[k]) for k in MOTOR_LOGS], axis=0)
     live = np.zeros(n_log, bool)
     live[-1] = bool(valid[-1] and t[-1] >= LIVE_PLACEHOLDER_S)  # only the last sub-run can still be counting
     counted = valid & ~live
@@ -237,7 +247,8 @@ def read_run(path: str | Path) -> RunData:
     x = _common_two_theta(path, x, done=done)
     ok = np.isfinite(y[done]).all(axis=0)  # bins finite in every sub-run used
     run_notes = [f"{name} moved by {np.ptp(d[k][done]):.3f} deg during the run{how}"
-                 for k, name, how in (("omega", "omega", " (the median is used)"), ("2theta", "the arm 2theta", ""))
+                 for k, name, how in ((OMEGA_LOG, "omega", " (the median is used)"),
+                                      (ARM_TWO_THETA_LOG, "the arm 2theta", ""))
                  if np.ptp(d[k][done]) > MOTOR_TOL_DEG]  # fmt: skip
     if not ok.all():
         run_notes.append(f"{int((~ok).sum())} of {ok.size} 2theta bins left out of every sub-run: not finite in at "
@@ -247,14 +258,14 @@ def read_run(path: str | Path) -> RunData:
         path=path,
         title=title,
         wavelength_A=lam,
-        chi=d["chi"][done],
-        phi=d["phi"][done],
-        omega=d["omega"][done],
-        two_theta_arm=d["2theta"][done],
+        chi=d[CHI_LOG][done],
+        phi=d[PHI_LOG][done],
+        omega=d[OMEGA_LOG][done],
+        two_theta_arm=d[ARM_TWO_THETA_LOG][done],
         count_s=t[done],
         subruns=d[SUB_RUNS_LOG][done],
-        slit_x=d["ISR:X:Gap"][done],
-        slit_y=d["ISR:Y:Gap"][done],
+        slit_x=d[SLIT_X_LOG][done],
+        slit_y=d[SLIT_Y_LOG][done],
         x=x[ok],
         y=y[done][:, ok],
         live_skipped=int(live.sum()),
@@ -333,9 +344,9 @@ def _numbers(path: Path, node: object, *, name: str) -> FloatArray:
 
 def _read_title(logs: h5py.Group) -> str:
     """The run title from the logs: the first value, decoded as UTF-8 (bad bytes replaced), "" when absent."""
-    if not isinstance(logs.get("run_title"), h5py.Dataset):
+    if not isinstance(logs.get(TITLE_LOG), h5py.Dataset):
         return ""
-    v = np.asarray(logs["run_title"][()]).reshape(-1)
+    v = np.asarray(logs[TITLE_LOG][()]).reshape(-1)
     if not v.size:
         return ""
     first = v[0]

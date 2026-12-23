@@ -179,11 +179,13 @@ def test_hdf5_paths_match_pyrs_hidra_constants() -> None:
     # Act
     expected = (f"{hc.RAW_DATA}/{hc.SAMPLE_LOGS}", f"{hc.REDUCED_DATA}/{hc.REDUCED_MAIN}",
                 f"{hc.REDUCED_DATA}/{hc.TWO_THETA}", f"{hc.INSTRUMENT}/{hc.MONO}/{hc.WAVELENGTH}",
-                hc.SUB_RUN_DURATION, hc.SUB_RUNS, tuple(hc.SAMPLE_COORDINATE_NAMES))  # fmt: skip
+                hc.SUB_RUN_DURATION, hc.SUB_RUNS, tuple(hc.SAMPLE_COORDINATE_NAMES), hc.CHI, hc.PHI, hc.OMEGA,
+                hc.ARM_TWO_THETA, hc.INCIDENT_SLIT_X_GAP, hc.INCIDENT_SLIT_Y_GAP)  # fmt: skip
 
     # Assert
     assert (runs.LOGS_PATH, runs.REDUCED_MAIN_PATH, runs.REDUCED_2THETA_PATH, runs.WAVELENGTH_PATH,
-            runs.DURATION_LOG, runs.SUB_RUNS_LOG, tuple(runs.POSITION_KEYS)) == expected  # fmt: skip
+            runs.DURATION_LOG, runs.SUB_RUNS_LOG, tuple(runs.POSITION_KEYS), runs.CHI_LOG, runs.PHI_LOG,
+            runs.OMEGA_LOG, runs.ARM_TWO_THETA_LOG, runs.SLIT_X_LOG, runs.SLIT_Y_LOG) == expected  # fmt: skip
 
 
 def test_read_run_notes_omega_motion(tmp_path: Path) -> None:
