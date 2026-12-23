@@ -198,6 +198,76 @@ def test_read_run_notes_omega_motion(tmp_path: Path) -> None:
     assert any("omega moved by 0.500" in n for n in notes)
 
 
+def test_read_run_arm_note_claims_no_median(tmp_path: Path) -> None:
+    # Arrange
+    path = write_reduced_run(tmp_path / "HB2B_6.h5")
+    replace_dataset(path, "raw data/logs/2theta", np.array([90.0, 90.0, 90.0, 90.0, 90.0, 90.5]))
+
+    # Act
+    notes = read_run(path).notes
+
+    # Assert
+    assert notes == ["the arm 2theta moved by 0.500 deg during the run"]
+
+
+# ---------------------------------------------------------------- 2theta axis per sub-run
+def _per_subrun_axes(path: Path, *, shift: float, row: int = -1) -> np.ndarray:
+    """Write one 2theta row per sub-run (helper bins are 20/199 deg) with one row shifted by shift."""
+    with h5py.File(path, "r") as h:
+        n = h["raw data/logs/chi"].size
+        x = np.tile(h["reduced diffraction data/2theta"][0], (n, 1))
+    x[row] += shift
+    replace_dataset(path, "reduced diffraction data/2theta", x)
+    return x
+
+
+@pytest.mark.parametrize("shift", [0.0, 0.005, 0.01])
+def test_read_run_rows_within_tolerance_read(tmp_path: Path, shift: float) -> None:
+    # Arrange
+    path = write_reduced_run(tmp_path / "HB2B_7.h5")
+    x = _per_subrun_axes(path, shift=shift)
+
+    # Act
+    run = read_run(path)
+
+    # Assert
+    np.testing.assert_array_equal(run.x, x[0])
+
+
+def test_read_run_rows_beyond_tolerance_raise(tmp_path: Path) -> None:
+    # Arrange
+    path = write_reduced_run(tmp_path / "HB2B_7.h5")
+    _per_subrun_axes(path, shift=0.05)
+
+    # Act / Assert
+    with pytest.raises(ValueError, match=r"HB2B_7.h5: the 2theta axes .* differ by up to 0.0500 deg"):
+        read_run(path)
+
+
+def test_read_run_skipped_subrun_row_not_checked(tmp_path: Path) -> None:
+    # Arrange
+    path = write_reduced_run(tmp_path / "HB2B_8.h5", short_tail=True)
+    _per_subrun_axes(path, shift=1.0)
+
+    # Act
+    run = read_run(path)
+
+    # Assert
+    assert run.short_skipped == 1
+
+
+def test_read_run_two_theta_row_count_raises(tmp_path: Path) -> None:
+    # Arrange
+    path = write_reduced_run(tmp_path / "HB2B_9.h5")
+    with h5py.File(path, "r") as h:
+        x = np.tile(h["reduced diffraction data/2theta"][0], (3, 1))
+    replace_dataset(path, "reduced diffraction data/2theta", x)
+
+    # Act / Assert
+    with pytest.raises(ValueError, match=r"2theta must have one row or one per sub-run \(6\), got 3"):
+        read_run(path)
+
+
 # ---------------------------------------------------------------- live and invalid sub-runs
 @pytest.fixture
 def run_with_odd_durations(tmp_path: Path) -> RunData:

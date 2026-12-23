@@ -33,7 +33,7 @@ from pathlib import Path
 import h5py
 import numpy as np
 
-from .types import FloatArray
+from .types import BoolArray, FloatArray
 
 # Paths and log names in a reduced (pyRS) project file: the strings of pyrs.dataobjects.constants.HidraConstants.
 LOGS_PATH = "raw data/logs"
@@ -47,6 +47,8 @@ POSITION_KEYS = ("vx", "vy", "vz")  # optional logs: the gauge position in the s
 LIVE_PLACEHOLDER_S = 1000.0  # a live file's last (counting) sub-run carries a placeholder duration at or above this
 MOTOR_TOL_DEG = 0.01  # omega or the arm 2theta moving more than this during a run is reported
 SHORT_FRACTION = 0.1  # sub-runs shorter than this fraction of the median count time are skipped
+#: the 2theta rows of the sub-runs used may differ by at most this fraction of a bin (owner's choice, #1165 review)
+TWO_THETA_ROW_TOL_BINS = 0.1
 LOG_KEYS = ("chi", "phi", "omega", "2theta", DURATION_LOG, SUB_RUNS_LOG, "ISR:X:Gap", "ISR:Y:Gap")
 
 
@@ -222,7 +224,6 @@ def read_run(path: str | Path) -> RunData:
         raise ValueError(f"cannot read {path.name}: {exc}") from exc
     if not (np.isfinite(lam) and 0.5 <= lam <= 5.0):
         raise ValueError(f"{path.name}: wavelength {lam} A is not a valid HB-2B wavelength (0.5 to 5 A)")
-    x = x[0]
     t = d[DURATION_LOG]
     valid = np.isfinite(t) & np.all([np.isfinite(d[k]) for k in ("chi", "phi", "omega", "2theta")], axis=0)
     live = np.zeros(n_log, bool)
@@ -233,9 +234,10 @@ def read_run(path: str | Path) -> RunData:
     done = counted & ~short
     if not done.any():
         raise ValueError(f"{path.name} has no finished sub-runs")
+    x = _common_two_theta(path, x, done=done)
     ok = np.isfinite(y[done]).all(axis=0)  # bins finite in every sub-run used
-    run_notes = [f"{name} moved by {np.ptp(d[k][done]):.3f} deg during the run (the median is used)"
-                 for k, name in (("omega", "omega"), ("2theta", "the arm 2theta"))
+    run_notes = [f"{name} moved by {np.ptp(d[k][done]):.3f} deg during the run{how}"
+                 for k, name, how in (("omega", "omega", " (the median is used)"), ("2theta", "the arm 2theta", ""))
                  if np.ptp(d[k][done]) > MOTOR_TOL_DEG]  # fmt: skip
     return RunData(
         run=run_number(path),
@@ -259,6 +261,34 @@ def read_run(path: str | Path) -> RunData:
         position=pos[done],
         position_note=_position_note(pos[done], notes),
     )
+
+
+def _common_two_theta(path: Path, x: FloatArray, *, done: BoolArray) -> FloatArray:
+    """
+    The one 2theta axis of the sub-runs used.
+
+    A file holds one 2theta row, or one per sub-run. The rows of the sub-runs used must agree to
+    ``TWO_THETA_ROW_TOL_BINS`` (0.1) of a bin, since every peak window and background band is set on one axis.
+
+    Raises:
+        ValueError: If there are several rows but not one per sub-run, or the rows used differ by more than the
+            tolerance. The message names the file and the spread.
+    """
+    if x.shape[0] == 1:
+        return x[0]
+    if x.shape[0] != done.size:
+        raise ValueError(f"{path.name}: 2theta must have one row or one per sub-run ({done.size}), got {x.shape[0]}")
+    rows = x[done]
+    first = rows[0]
+    with np.errstate(invalid="ignore"):
+        spread = float(np.nanmax(np.abs(rows - first))) if np.isfinite(rows).any() else 0.0
+    steps = np.diff(first[np.isfinite(first)])
+    bin_w = float(np.median(np.abs(steps))) if steps.size else 0.0
+    if spread > TWO_THETA_ROW_TOL_BINS * bin_w:
+        raise ValueError(f"{path.name}: the 2theta axes of the sub-runs differ by up to {spread:.4f} deg, more than "
+                         f"{TWO_THETA_ROW_TOL_BINS:g} of a bin ({TWO_THETA_ROW_TOL_BINS * bin_w:.4f} deg). Peak "
+                         "windows are set on one axis, so this run cannot be used as it is.")  # fmt: skip
+    return first
 
 
 def _check_lengths(path: Path, logs: dict[str, FloatArray], *, x: FloatArray, y: FloatArray) -> int:
