@@ -27,30 +27,29 @@ Example:
 """
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
-import h5py
 import numpy as np
+import numpy.typing as npt
 
+from .run_file import (
+    ARM_TWO_THETA_LOG,
+    CHI_LOG,
+    DURATION_LOG,
+    OMEGA_LOG,
+    PHI_LOG,
+    POSITION_KEYS,
+    SLIT_X_LOG,
+    SLIT_Y_LOG,
+    SUB_RUNS_LOG,
+    WAVELENGTH_PATH,
+    read_run_file,
+)
 from .types import BoolArray, FloatArray
 
-from pyrs.dataobjects.constants import HidraConstants
-
-# Paths and log names in a reduced (pyRS) project file, from HidraConstants.
-LOGS_PATH = f"{HidraConstants.RAW_DATA}/{HidraConstants.SAMPLE_LOGS}"
-REDUCED_MAIN_PATH = f"{HidraConstants.REDUCED_DATA}/{HidraConstants.REDUCED_MAIN}"
-REDUCED_2THETA_PATH = f"{HidraConstants.REDUCED_DATA}/{HidraConstants.TWO_THETA}"
-WAVELENGTH_PATH = f"{HidraConstants.INSTRUMENT}/{HidraConstants.MONO}/{HidraConstants.WAVELENGTH}"
-DURATION_LOG = HidraConstants.SUB_RUN_DURATION
-SUB_RUNS_LOG = HidraConstants.SUB_RUNS
-POSITION_KEYS = tuple(HidraConstants.SAMPLE_COORDINATE_NAMES)  # optional logs: the gauge position in the sample frame
-CHI_LOG = HidraConstants.CHI
-PHI_LOG = HidraConstants.PHI
-OMEGA_LOG = HidraConstants.OMEGA
-ARM_TWO_THETA_LOG = HidraConstants.ARM_TWO_THETA
-SLIT_X_LOG = HidraConstants.INCIDENT_SLIT_X_GAP
-SLIT_Y_LOG = HidraConstants.INCIDENT_SLIT_Y_GAP
 TITLE_LOG = "run_title"
 
 LIVE_PLACEHOLDER_S = 1000.0  # a live file's last (counting) sub-run carries a placeholder duration at or above this
@@ -206,32 +205,24 @@ def read_run(path: str | Path) -> RunData:
         The run, with the skipped sub-runs counted and notes on omega or the arm moving during the run.
 
     Raises:
-        ValueError: If the file cannot be read, is not a reduced HB-2B file, lacks a needed log, has logs or spectra
-            of different lengths or no sub-runs, has a wavelength outside 0.5 to 5 Å, or has no finished sub-runs.
+        ValueError: If the file cannot be read as a reduced HB-2B file (see ``run_file.read_run_file``), lacks a
+            needed log, has spectra of another length than the logs or no sub-runs, has a wavelength outside 0.5 to
+            5 Å, or has no finished sub-runs.
     """
     path = Path(path)
-    try:
-        with h5py.File(path, "r") as h:
-            needed = (LOGS_PATH, REDUCED_MAIN_PATH, REDUCED_2THETA_PATH, WAVELENGTH_PATH)
-            absent = [k for k in needed if k not in h]
-            if absent:
-                raise ValueError(f"{path.name} is not a reduced HB-2B (pyRS) file: no {', '.join(absent)}")
-            L = h[LOGS_PATH]
-            missing = [k for k in LOG_KEYS if k not in L]
-            if missing:
-                raise ValueError(f"{path.name} lacks the logs {', '.join(missing)}")
-            d = {k: _numbers(path, L[k], name=f"log {k}").reshape(-1) for k in LOG_KEYS}
-            x = _numbers(path, h[REDUCED_2THETA_PATH], name=REDUCED_2THETA_PATH)
-            y = _numbers(path, h[REDUCED_MAIN_PATH], name=REDUCED_MAIN_PATH)
-            n_log = _check_lengths(path, d, x=x, y=y)
-            pos, notes = _read_position(path, L, n_log=n_log)
-            title = _read_title(L)
-            lams = _numbers(path, h[WAVELENGTH_PATH], name=WAVELENGTH_PATH).reshape(-1)
-            if not lams.size:
-                raise ValueError(f"{path.name}: {WAVELENGTH_PATH} holds no value")
-            lam = float(lams[0])
-    except OSError as exc:
-        raise ValueError(f"cannot read {path.name}: {exc}") from exc
+    f = read_run_file(path)
+    missing = [k for k in LOG_KEYS if k not in f.logs]
+    if missing:
+        raise ValueError(f"{path.name} lacks the logs {', '.join(missing)}")
+    d = {k: _numbers(path, f.logs[k], name=f"log {k}").reshape(-1) for k in LOG_KEYS}
+    x = _numbers(path, f.two_theta, name="the 2theta rows")
+    y = _numbers(path, f.main, name="the reduced spectra")
+    n_log = _check_lengths(path, d, x=x, y=y)
+    pos, notes = _read_position(path, f.logs, n_log=n_log)
+    title = _read_title(f.logs)
+    if not f.wavelengths.size:
+        raise ValueError(f"{path.name}: {WAVELENGTH_PATH} holds no value")
+    lam = float(f.wavelengths[0])
     if not (np.isfinite(lam) and 0.5 <= lam <= 5.0):
         raise ValueError(f"{path.name}: wavelength {lam} A is not a valid HB-2B wavelength (0.5 to 5 A)")
     t = d[DURATION_LOG]
@@ -326,39 +317,31 @@ def _check_lengths(path: Path, logs: dict[str, FloatArray], *, x: FloatArray, y:
     return n
 
 
-def _numbers(path: Path, node: object, *, name: str) -> FloatArray:
+def _numbers(path: Path, values: npt.ArrayLike, *, name: str) -> FloatArray:
     """
-    The values of a numeric dataset as floats.
+    Values as floats.
 
     Raises:
-        ValueError: If ``node`` is not a dataset (a group stored under that name) or its values are not numbers. The
-            message names the file and the dataset.
+        ValueError: If the values are not numbers (a text log, for example). The message names the file.
     """
-    if not isinstance(node, h5py.Dataset):
-        raise ValueError(f"{path.name}: {name} is not a dataset")
     try:
-        return np.asarray(node[()], float)
+        return np.asarray(values, float)
     except (TypeError, ValueError) as exc:
         raise ValueError(f"{path.name}: {name} does not hold numbers ({exc})") from exc
 
 
-def _read_title(logs: h5py.Group) -> str:
-    """The run title from the logs: the first value, decoded as UTF-8 (bad bytes replaced), "" when absent."""
-    if not isinstance(logs.get(TITLE_LOG), h5py.Dataset):
-        return ""
-    v = np.asarray(logs[TITLE_LOG][()]).reshape(-1)
-    if not v.size:
-        return ""
-    first = v[0]
-    return first.decode("utf-8", errors="replace") if isinstance(first, bytes) else str(first)
+def _read_title(logs: Mapping[str, npt.NDArray[Any]]) -> str:
+    """The run title from the logs: the first value, "" when absent."""
+    v = np.asarray(logs.get(TITLE_LOG, [])).reshape(-1)
+    return str(v[0]) if v.size else ""
 
 
-def _read_position(path: Path, logs: h5py.Group, *, n_log: int) -> tuple[FloatArray, list[str]]:
+def _read_position(path: Path, logs: Mapping[str, npt.NDArray[Any]], *, n_log: int) -> tuple[FloatArray, list[str]]:
     """
     vx, vy, vz per sub-run (NaN where absent) and notes on logs that are absent or of the wrong length.
 
     Raises:
-        ValueError: If a position log is present but is not a numeric dataset (see :func:`_numbers`).
+        ValueError: If a position log does not hold numbers (see :func:`_numbers`).
     """
     pos = np.full((n_log, 3), np.nan)
     absent, notes = [], []
