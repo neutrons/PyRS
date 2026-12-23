@@ -216,3 +216,13 @@ without renumbering.
   χ = 90° (ω = θ), checked with the cradle camera. For HB-2B data the poles then match `pyrs.pole_figures`
   only with χ → 90° − χ and the axes relabeled ([ground_truths.md](ground_truths.md), "Path-length-corrected
   pole figures"). Recorded, not changed: the fix is a production change that needs the maintainers' decision.
+
+  **NXstress (checked 2026-12-22): affected the same way.** The NXstress sample chain
+  (`_Sample.TRANSFORMATION_CHAIN`) was recovered from `rotate_project_q`, and
+  `test_sample.py::TestSampleTransformationChain::test_the_rotations_compose_in_write_order` pins the two
+  together. So an NXstress file of HB-2B data records χ in the same convention. At χ = 0 its φ axis is
+  horizontal, while the cradle's is vertical. With the logged χ, the pole it implies differs from the HB-2B
+  pole by up to |90° − 2χ|. That is 0° at χ = 45°, 30° at χ = 30° and 60°, and 90° at χ = 0° and 90°. The
+  median over a 5° × 15° grid is 50°, at all four IN718 settings of the reference runs. With χ → 90° − χ the
+  two agree to 1e-6°. Where the fix goes (`rotate_project_q`, the NXstress chain, or both) is the maintainers'
+  decision. NXstress files already written would need a note or a version flag.
