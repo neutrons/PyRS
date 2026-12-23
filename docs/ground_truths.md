@@ -3446,6 +3446,10 @@ than 0.01° during it (`runs.MOTOR_TOL_DEG`).
 A peak window that has lost 2θ bins is refused (`peaks.check_window_bins`). A step between kept bins above
 1.5 median steps marks a gap (`peaks.GAP_STEP_FACTOR`).
 
+**Reading runs.** `run_file.read_run_file` reads through `HidraProjectFile`, with every path and log name
+from `HidraConstants`. PyRS's rules apply. Every log holds one value per sub-run, the sub-runs increase, and
+text logs are UTF-8. On runs 6494 to 6497 it gives the same values as reading the file with h5py.
+
 **Uncertainties.** σ is the Poisson error of `main`. The window method sums it with the background line's
 error. The fit method takes it from the fit. The stored `main_var` is not used. In runs 6494 to 6497 it is
 about 36 to 40 in nearly every bin, whatever `main` is. The scatter of the background about a fitted line
