@@ -110,7 +110,7 @@ class ManualReductionViewer(QMainWindow):
         stateChanged signal) to a bool. PyQt6's Qt.CheckState enum members don't
         compare equal to a plain int, so `state == Qt.Unchecked` silently breaks
         for one of these two call sites depending on which is passed."""
-        return bool(state.value if isinstance(state, Qt.CheckState) else state)
+        return bool(getattr(state, "value", state) if isinstance(state, Qt.CheckState) else state)
 
     def _mask_state(self, state):
         """Toggle the default HB2B mask XML file."""
