@@ -93,11 +93,40 @@ def ignored_mask(correction: npt.ArrayLike, *, cutoff: float) -> BoolArray:
     Returns:
         True where the point is ignored.
 
+    Raises:
+        ValueError: If the cutoff is not a positive finite number (see :func:`check_cutoff`).
+
     Example:
         >>> ignored_mask([1.0, 3.0, 3.5, np.inf, np.nan], cutoff=3.0)
         array([False, False,  True,  True,  True])
     """
+    check_cutoff(cutoff)
     return np.asarray(~(np.asarray(correction, float) <= cutoff), bool)
+
+
+def check_cutoff(cutoff: float) -> None:
+    """
+    Refuse a cutoff that is not a positive finite number (a NaN cutoff would ignore every point).
+
+    Raises:
+        ValueError: If the cutoff is not positive and finite.
+    """
+    if not (np.isfinite(cutoff) and cutoff > 0):
+        raise ValueError(f"the correction cutoff must be a positive finite number, got {cutoff!r}")
+
+
+def check_mu(mu: float) -> None:
+    """
+    Refuse a linear attenuation coefficient that is negative or not finite (0 means no attenuation).
+
+    A negative mu would give corrections below 1 without notice, and a NaN mu would end in "the gauge holds no
+    sample", which points to the wrong cause.
+
+    Raises:
+        ValueError: If mu is negative or not finite.
+    """
+    if not (np.isfinite(mu) and mu >= 0):
+        raise ValueError(f"mu must be a finite number of zero or more (1/mm), got {mu!r}")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -199,9 +228,10 @@ def gauge_corrections(
         The results at every orientation, in the order of chi and phi.
 
     Raises:
-        ValueError: If the gauge holds no sample at chi 0, phi 0, or workers is neither "auto" nor a positive whole
-            number.
+        ValueError: If mu is negative or not finite, the gauge holds no sample at chi 0, phi 0, or workers is neither
+            "auto" nor a positive whole number.
     """
+    check_mu(mu)
     pts, vol = gauge_points(m, incident_width=beams.incident_width, incident_height=beams.incident_height,
                             diffracted_width=beams.diffracted_width, n_points=n_points)  # fmt: skip
     f_ref = intensity_factor(m, chi=0.0, phi=0.0, points=pts, volume=vol, mesh=mesh, center=center, mu=mu).F

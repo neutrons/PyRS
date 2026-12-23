@@ -31,7 +31,15 @@ from dataclasses import dataclass, replace
 import numpy as np
 import numpy.typing as npt
 
-from .correction import DEFAULT_CUTOFF, Beams, GaugeCorrections, gauge_corrections, ignored_mask
+from .correction import (
+    DEFAULT_CUTOFF,
+    Beams,
+    GaugeCorrections,
+    check_cutoff,
+    check_mu,
+    gauge_corrections,
+    ignored_mask,
+)
 from .gauge import DEFAULT_MC_POINTS
 from .geometry import Mount, MountConventions
 from .parallel import Workers
@@ -105,7 +113,7 @@ class PolePeak:
     notes: str = ""
 
     def __post_init__(self) -> None:
-        """Refuse pole vectors or gauge results that do not match the points (one per chi, phi): ValueError."""
+        """Refuse pole vectors or gauge results that do not match the points, or a bad cutoff or mu: ValueError."""
         if np.shape(self.h) != (len(self.chi), 3):
             raise ValueError(
                 f"h must hold one pole vector per point, shape ({len(self.chi)}, 3), got {np.shape(self.h)}"
@@ -113,6 +121,8 @@ class PolePeak:
         if len(self.gauge.correction) != len(self.chi):
             raise ValueError(f"gauge must hold one result per point ({len(self.chi)}), got "
                              f"{len(self.gauge.correction)}")  # fmt: skip
+        check_cutoff(self.cutoff)
+        check_mu(self.mu)
 
     @property
     def omega(self) -> float:
