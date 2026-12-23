@@ -32,15 +32,29 @@ def test_n_workers_large_job_is_capped() -> None:
     assert 1 <= n <= parallel.MAX_WORKERS
 
 
-def test_n_workers_requested_count_is_used() -> None:
+def test_n_workers_requested_count_is_used(monkeypatch: pytest.MonkeyPatch) -> None:
     # Arrange
-    requested = 3
+    monkeypatch.setattr(parallel, "usable_cpus", lambda: 8)
 
     # Act
-    n = parallel.n_workers(1e12, requested=requested)
+    n = parallel.n_workers(1e12, requested=3)
 
     # Assert
     assert n == 3
+
+
+@pytest.mark.parametrize("env", [None, "64"])
+def test_n_workers_capped_at_usable_cpus(monkeypatch: pytest.MonkeyPatch, env: str | None) -> None:
+    # Arrange
+    monkeypatch.setattr(parallel, "usable_cpus", lambda: 4)
+    if env is not None:
+        monkeypatch.setenv("HIDRA_PF_WORKERS", env)
+
+    # Act
+    n = parallel.n_workers(1e12, requested="auto" if env else 64)
+
+    # Assert
+    assert n == 4
 
 
 def test_n_workers_zero_requested_raises() -> None:
@@ -63,17 +77,14 @@ def test_n_workers_environment_switches_parallel_off(monkeypatch: pytest.MonkeyP
     assert n == 1
 
 
-@pytest.mark.parametrize("value", ["four", "²"])  # "²" passes str.isdigit but not int()
-def test_n_workers_bad_environment_warns(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+@pytest.mark.parametrize("value", ["four", "²", "0", "-2"])  # "²" passes str.isdigit but not int()
+def test_n_workers_bad_environment_raises(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
     # Arrange
     monkeypatch.setenv("HIDRA_PF_WORKERS", value)
 
-    # Act
-    with pytest.warns(UserWarning, match="not a positive whole number"):
-        n = parallel.n_workers(1.0)
-
-    # Assert
-    assert n == 1
+    # Act / Assert
+    with pytest.raises(ValueError, match=f"HIDRA_PF_WORKERS must be a positive whole number, got '{value}'"):
+        parallel.n_workers(1.0)
 
 
 def test_usable_cpus_is_positive() -> None:
