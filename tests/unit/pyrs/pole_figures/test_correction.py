@@ -3,7 +3,14 @@
 import numpy as np
 import pytest
 
-from pyrs.pole_figures.core.correction import Beams, GaugeCorrections, check_reference, gauge_corrections, ignored_mask
+from pyrs.pole_figures.core.correction import (
+    Beams,
+    GaugeCorrections,
+    check_mu,
+    check_reference,
+    gauge_corrections,
+    ignored_mask,
+)
 from pyrs.pole_figures.core.gauge import gauge_points
 from pyrs.pole_figures.core.geometry import Mount, MountConventions
 from pyrs.pole_figures.core.stl_mesh import SampleMesh
@@ -84,3 +91,34 @@ def test_gauge_corrections_take_keeps_reference() -> None:
 
     # Assert
     assert (part.F_ref, part.F.tolist(), part.correction.tolist()) == (2.0, [0.0, 1.0], [np.inf, 2.0])
+
+
+@pytest.mark.parametrize("cutoff", [float("nan"), float("inf"), 0.0, -1.0])
+def test_ignored_mask_bad_cutoff_raises(cutoff: float) -> None:
+    # Arrange
+    correction = np.array([1.0, 2.0])
+
+    # Act / Assert
+    with pytest.raises(ValueError, match="cutoff must be a positive finite number"):
+        ignored_mask(correction, cutoff=cutoff)
+
+
+@pytest.mark.parametrize("mu", [float("nan"), float("inf"), -0.1])
+def test_check_mu_bad_value_raises(mu: float) -> None:
+    # Arrange
+    value = mu
+
+    # Act / Assert
+    with pytest.raises(ValueError, match="mu must be a finite number of zero or more"):
+        check_mu(value)
+
+
+def test_gauge_corrections_negative_mu_raises() -> None:
+    # Arrange
+    mesh = SampleMesh(box_triangles([-5, -5, -5], [5, 5, 5]))
+    m = Mount(MountConventions(), omega=45.0, tth=90.0)
+
+    # Act / Assert
+    with pytest.raises(ValueError, match=r"mu must be .* got -0.1"):
+        gauge_corrections(m, beams=Beams(), chi=[0.0], phi=[0.0], mesh=mesh, center=(0.0, 0.0, 0.0), mu=-0.1,
+                          n_points=100, progress=no_count_progress, workers=1)  # fmt: skip

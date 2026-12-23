@@ -73,3 +73,13 @@ def test_pole_peak_wrong_gauge_length_raises() -> None:
     # Act / Assert
     with pytest.raises(ValueError, match=rf"gauge must hold one result per point \({base.n_points}\), got 2"):
         replace(base, gauge=base.gauge.take(slice(0, 2)))
+
+
+@pytest.mark.parametrize(("name", "value"), [("cutoff", float("nan")), ("mu", -0.1)])
+def test_polepeak_bad_cutoff_or_mu_raises(name: str, value: float) -> None:
+    # Arrange
+    r = synthetic_pole_figure()
+
+    # Act / Assert
+    with pytest.raises(ValueError, match=name):
+        replace(r, **{name: value})
