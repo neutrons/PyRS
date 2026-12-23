@@ -31,6 +31,19 @@ from scipy.spatial import ConvexHull
 from ..core.odf import OdfResult, PFGrid, equal_area
 from ..core.types import FloatArray
 
+__all__ = [
+    "AXIS_COLORS",
+    "FONT",
+    "PLOTKOWSKI_COLORS",
+    "ipf_figure",
+    "measured_vs_recalculated_figure",
+    "plotkowski_figure",
+    "recalculated_figure",
+    "section_figure",
+    "white_below",
+    "white_jet",
+]
+
 AXIS_COLORS = {"vx": "#2a78d6", "vy": "#eb6834", "vz": "#1baf7a"}  # as the reference script
 FONT = 11
 #: Plotkowski 2021 Fig. 5 legend colors, low to high
