@@ -44,6 +44,27 @@ from .mtex import FROM_DATA, ColorMax, MtexOptions
 from .projection import check_view
 from .types import FloatArray
 
+__all__ = [
+    "MeasuredPF",
+    "OdfResult",
+    "PFGrid",
+    "PYMTEX_MODULE",
+    "Progress",
+    "STAGES",
+    "STAGE_KEYS",
+    "all_hkl",
+    "compute",
+    "equal_area",
+    "euler_table",
+    "hemisphere_grid",
+    "no_stage",
+    "pymtex_installed",
+    "range_max",
+    "read_pole_figure",
+    "stage_progress",
+    "view_axes",
+]
+
 Progress = Callable[[str], None]
 
 #: steps of :func:`compute` and the writer in ``io/odf.py``, in order: (key, label, typical seconds on a desktop)

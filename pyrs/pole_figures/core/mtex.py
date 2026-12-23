@@ -31,6 +31,21 @@ import numpy as np
 
 from .polefig import PolePeak
 
+__all__ = [
+    "ColorMax",
+    "FROM_DATA",
+    "MtexOptions",
+    "OUTPUT_PLOTS",
+    "chi_rings",
+    "laue_group",
+    "parse_hkl_list",
+    "plot_data_files",
+    "plot_files",
+    "settings",
+    "usable",
+    "vz_label",
+]
+
 #: a color-range maximum: a value in mrd, or FROM_DATA for the data maximum rounded up to the next 0.5 mrd
 FROM_DATA: Literal["data"] = "data"
 ColorMax: TypeAlias = float | Literal["data"]
