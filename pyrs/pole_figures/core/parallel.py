@@ -36,6 +36,18 @@ from .geometry import Mount
 from .stl_mesh import SampleMesh
 from .types import CountProgress, FloatArray, no_count_progress
 
+__all__ = [
+    "MAX_WORKERS",
+    "MIN_PARALLEL_WORK",
+    "Workers",
+    "intensity_factors",
+    "lower_priority",
+    "n_workers",
+    "run_chunks",
+    "usable_cpus",
+    "worker_start",
+]
+
 MAX_WORKERS = 6  # gentle on a desktop or a shared analysis node; HIDRA_PF_WORKERS overrides (1 = serial)
 #: orientations x Monte Carlo points x triangles below this run serially (about 8 s of tracing on a desktop)
 MIN_PARALLEL_WORK = 3e9

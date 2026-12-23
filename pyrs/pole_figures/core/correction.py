@@ -32,6 +32,18 @@ from .parallel import Workers, intensity_factors
 from .stl_mesh import SampleMesh
 from .types import BoolArray, CountProgress, FloatArray, read_only
 
+__all__ = [
+    "Beams",
+    "DEFAULT_CUTOFF",
+    "GaugeCorrections",
+    "check_cutoff",
+    "check_mu",
+    "check_reference",
+    "concatenate",
+    "gauge_corrections",
+    "ignored_mask",
+]
+
 DEFAULT_CUTOFF = 3.0  # points with a correction above this are ignored, as the reference script
 
 

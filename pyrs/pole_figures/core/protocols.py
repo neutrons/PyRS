@@ -16,6 +16,10 @@ from .correction import GaugeCorrections
 from .geometry import Mount
 from .types import BoolArray, FloatArray
 
+__all__ = [
+    "PoleFigureLike",
+]
+
 
 class PoleFigureLike(Protocol):
     """

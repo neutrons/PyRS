@@ -42,6 +42,18 @@ from .parallel import Workers
 from .stl_mesh import SampleMesh
 from .types import BoolArray, CountProgress, FloatArray, Progress, no_count_progress, no_progress, part_progress
 
+__all__ = [
+    "FREE_PHI_TOL_DEG",
+    "Plane",
+    "PlanePrediction",
+    "Prediction",
+    "TIE_REL",
+    "phi_is_free",
+    "predict",
+    "predict_plane",
+    "shortest_path_index",
+]
+
 
 @dataclass(frozen=True)
 class Plane:

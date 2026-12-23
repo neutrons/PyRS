@@ -18,6 +18,14 @@ import numpy as np
 
 from .types import FloatArray
 
+__all__ = [
+    "DEFAULT_GRID",
+    "Grid",
+    "PHI_DIVISORS",
+    "RING_TOL_DEG",
+    "solid_angle_weights",
+]
+
 #: whole-degree phi steps that divide 360, for the equal-spacing grid (motor positions stay round numbers)
 PHI_DIVISORS = tuple(d for d in range(1, 361) if 360 % d == 0)
 #: a chi within this of a ring (deg) is on that ring, for the solid-angle weights
