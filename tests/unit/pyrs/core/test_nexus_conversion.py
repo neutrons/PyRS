@@ -124,10 +124,11 @@ def test_mask_workspace_named_from_file_name(tmp_path, monkeypatch):
         ("start_time", "2021-07-08T16:13:56.201249016"),
         ("run_title", "3x3x3 GV 2D Map - LD"),
         ("experiment_identifier", "IPTS-27771"),
+        ("run_title", "3 µm step"),
     ],
 )
 def test_split_property_keeps_whole_text_log(name, text):
-    """A text log that starts with a digit is not read as that number (DD-40)"""
+    """A text log that starts with a digit is not read as that number (#1148)"""
     # Arrange
     run = Run()
     run.addProperty(name, text, True)

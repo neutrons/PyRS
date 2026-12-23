@@ -699,7 +699,8 @@ class NeXusConvertingApp:
 
         if isinstance(log_property.value, str):
             # a text log holds one value for the whole run; asking Mantid for it as a number returns its leading digits
-            split_log[:] = log_property.value
+            # encoded here: the array holds bytes, and numpy would accept only ASCII from a str
+            split_log[:] = log_property.value.encode("utf-8")
         elif self._splitter and isinstance(log_property.value, np.ndarray) and str(log_dtype) in ["f", "i"]:
             # Float or integer time series property: split and get time average
             for i_sb in range(log_array_size):
