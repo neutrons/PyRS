@@ -3781,3 +3781,26 @@ Pixel-2θ differences are the largest change over the detector grid; "precision"
 
 **Defaults:** the study found nothing to change: 2θ₀ held at 0, 5 strips, up to 10 rounds, the shared mask, the nominal
 start.
+
+## Reduction comparison, 2.x against `next` (2026-12-23, #1178)
+
+**Tool.** `tests/scripts/compare_reduction.py` reduces one raw run with each side's source in the same environment and
+compares the two project files exactly (no tolerance).
+
+**Project-file layout.** The sub-run numbers are the dataset `raw data/logs/sub-runs`. `raw data/sub-runs` is an empty
+group. The `main_var` datasets hold standard deviations, not variances.
+
+**First comparison** (`origin/main` d5f8da34, `origin/next` a0b23fd1; no mask, no vanadium):
+
+| | HB2B_4971 (11 sub-runs) | HB2B_2246 (448 sub-runs) |
+|---|---|---|
+| intensity, sub-run axis, 41 sample logs, wavelength | identical | identical |
+| 2θ | ≤ 2.8e-14° (1,485 of 7,920 bins) | ≤ 2.8e-14° (97,664 of 322,560 bins) |
+| `main_var` (σ): median old/new in bins with counts | 1.40 | 3.08 |
+| `main_var`: largest absolute difference | 43.5 | 38.7 |
+
+- **σ** is the approved Poisson bin variance (#1109, above): `old² − new²` is a non-negative integer in every bin
+  (the empty pixels 2.x added), and `next` is never larger.
+- **2θ** differs in the last bits only. The likely source is the geometry refactors on `next` (#1011, #1058); it was not
+  isolated.
+- `next` also writes calibration and reduction records that 2.x does not.
