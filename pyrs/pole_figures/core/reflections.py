@@ -7,7 +7,7 @@ grouped into one family with its multiplicity (Friedel pairs included). ``phase.
 in.
 
 Example:
-    >>> hkl_label((3, 1, 1)), hkl_label((1, -1, 0))
+    >>> miller_label((3, 1, 1)), miller_label((1, -1, 0))
     ('311', '1 -1 0')
     >>> round(bragg_two_theta(gemmi.UnitCell(3.6, 3.6, 3.6, 90, 90, 90), (1, 1, 1), 1.54), 3)
     43.489
@@ -50,13 +50,16 @@ class Reflection:
 
     @property
     def label(self) -> str:
-        """The hkl label (see :func:`hkl_label`)."""
-        return hkl_label(self.hkl)
+        """The hkl label (see :func:`miller_label`)."""
+        return miller_label(self.hkl)
 
 
-def hkl_label(hkl: tuple[int, int, int]) -> str:
+def miller_label(hkl: tuple[int, int, int]) -> str:
     """
     Miller indices as a label.
+
+    Not ``pyrs.calibration.powder_standards.hkl_label``, which finds the cubic indices for a value of
+    h^2 + k^2 + l^2. Where both apply they give the same text.
 
     Args:
         hkl: Miller indices.

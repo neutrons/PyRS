@@ -7,7 +7,7 @@ import pytest
 
 from pyrs.pole_figures.core.neutron_xs import mu_per_mm
 from pyrs.pole_figures.core.phase import Phase, Site, presets
-from pyrs.pole_figures.core.reflections import MAX_HKL_INDEX, hkl_label
+from pyrs.pole_figures.core.reflections import MAX_HKL_INDEX, miller_label
 
 LAM_REF = 1.7212999080420324  # calibrated wavelength of the reference runs HB2B_6494-6497.h5
 
@@ -477,12 +477,12 @@ def test_preset_mu_is_plausible(name: str) -> None:
 
 
 @pytest.mark.parametrize(("hkl", "want"), [((3, 1, 1), "311"), ((1, -1, 0), "1 -1 0")])
-def test_hkl_label(hkl: tuple[int, int, int], want: str) -> None:
+def test_miller_label(hkl: tuple[int, int, int], want: str) -> None:
     # Arrange
     index = hkl
 
     # Act
-    label = hkl_label(index)
+    label = miller_label(index)
 
     # Assert
     assert label == want
