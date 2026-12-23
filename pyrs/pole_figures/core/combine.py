@@ -45,10 +45,12 @@ def combine(parts: Sequence[PolePeak], *, scale: Scale = "none", reference: str)
 
     Every point keeps its own pole vector, rate, sigma and correction. The first part gives the mount used to draw
     cells (so omega and the chi offset), the wavelength and the beams. 2theta and FWHM are the means of the parts.
+    Each part's notes are kept, as "run <run>: <notes>".
 
     Args:
-        parts: Two or more pole figures of one hkl, analyzed with the same cutoff, mu, method, wavelength and mount
-            conventions (chi offset included), and omega within ``OMEGA_TOL_DEG``.
+        parts: Two or more pole figures of one hkl, analyzed with the same cutoff, mu, method, wavelength, beams
+            and mount conventions (chi offset included), and omega within ``OMEGA_TOL_DEG``. Each correction is
+            relative to the part's own F(0, 0), so parts with different beams cannot share one.
         scale: "none" keeps the rates (default). "median" scales each part's rate and sigma by
             median(reference) / median(part) of the kept corrected rates.
         reference: Run name of the part the others are scaled to. It must be one of the parts.
@@ -58,8 +60,8 @@ def combine(parts: Sequence[PolePeak], *, scale: Scale = "none", reference: str)
 
     Raises:
         ValueError: If scale is unknown, there are fewer than two parts, the parts have different hkl, cutoff, mu,
-            method, wavelength, mount conventions or omega, reference is not one of the parts, or (scale "median") a
-            part has no kept point with a positive corrected rate.
+            method, wavelength, beams, mount conventions or omega, reference is not one of the parts, or (scale
+            "median") a part has no kept point with a positive corrected rate.
     """
     if scale not in typing.get_args(Scale):
         raise ValueError(f"scale must be one of {', '.join(typing.get_args(Scale))}, got {scale!r}")
@@ -76,6 +78,10 @@ def combine(parts: Sequence[PolePeak], *, scale: Scale = "none", reference: str)
         values = {getattr(r, name) for r in parts}
         if len(values) > 1:
             raise ValueError(f"cannot combine runs analyzed with different {name}: {', '.join(map(str, values))}")
+    beams = {r.beams for r in parts}
+    if len(beams) > 1:
+        raise ValueError("cannot combine runs with different beam or slit sizes (each correction is relative to its "
+                         f"own F(0,0)): {', '.join(map(str, beams))}")  # fmt: skip
     check_same_mount(parts)
     if scale == "median":
         medians = {r.run: float(np.nanmedian(_kept_corrected(r))) if np.isfinite(_kept_corrected(r)).any()
@@ -104,7 +110,8 @@ def combine(parts: Sequence[PolePeak], *, scale: Scale = "none", reference: str)
         sigma=np.concatenate([r.sigma * f for r, f in zip(parts, fac, strict=True)]),
         gauge=concatenate([r.gauge for r in parts]), cutoff=first.cutoff, mu=first.mu, method=first.method,
         live=any(r.live for r in parts), h=np.vstack([r.poles() for r in parts]), source_runs=runs,
-        notes=f"combined from runs {', '.join(runs)}, {how}",
+        notes="; ".join([f"combined from runs {', '.join(runs)}, {how}", *(f"run {r.run}: {r.notes}" for r in parts
+                                                                            if r.notes)]),
     )  # fmt: skip
 
 
