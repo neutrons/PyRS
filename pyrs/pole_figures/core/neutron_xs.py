@@ -100,19 +100,55 @@ def atomic_mass(symbol: str) -> float:
     Raises:
         ValueError: If gemmi does not know the element.
     """
-    w = float(gemmi.Element(symbol).weight)
-    if w <= 0:
+    e = gemmi.Element(symbol)
+    if e.atomic_number == 0:  # gemmi reads an unknown symbol as element X, of weight 1
         raise ValueError(f"unknown element '{symbol}'")
-    return w
+    return float(e.weight)
 
 
-def _check_elements(composition: Mapping[str, float]) -> None:
+def element_symbol(symbol: str) -> str:
+    """
+    The neutron table's symbol for an element, checked to be in the table.
+
+    Args:
+        symbol: Element symbol in any case, or a CIF type symbol such as ``Fe2+``.
+
+    Returns:
+        The table's symbol, e.g. ``"Fe"``.
+
+    Raises:
+        ValueError: If gemmi does not know the element, or the neutron table has no row for it (deuterium, D, is not
+            in the table). The message names the symbol.
+
+    Example:
+        >>> element_symbol("FE")
+        'Fe'
+    """
+    e = gemmi.Element(symbol.strip())
+    if e.atomic_number == 0:
+        raise ValueError(f"unknown element '{symbol}'")
+    if e.name not in scattering_table():
+        raise ValueError(f"element '{symbol}' is not in the neutron cross-section table")
+    return str(e.name)
+
+
+def check_composition(composition: Mapping[str, float]) -> None:
+    """
+    Check a composition for attenuation: known elements with cross sections, finite weights that are not negative.
+
+    Args:
+        composition: Element symbol -> weight percent.
+
+    Raises:
+        ValueError: If a symbol is not the table's symbol of an element in the table, an element has no cross
+            sections, a weight is negative or not finite, or the weights sum to zero. The message names the element.
+    """
     table = scattering_table()
     for el, wt in composition.items():
-        if wt < 0:
-            raise ValueError(f"weight percent for {el} is negative ({wt})")
-        if el not in table:
-            raise ValueError(f"element '{el}' is not in the neutron cross-section table")
+        if not (math.isfinite(wt) and wt >= 0):
+            raise ValueError(f"weight percent for {el} must be a finite number of zero or more, got {wt}")
+        if element_symbol(el) != el:
+            raise ValueError(f"element '{el}' must be written as '{element_symbol(el)}'")
         if not (_known(table[el].scatt_xs_b) and _known(table[el].abs_xs_b)):
             raise ValueError(f"no neutron cross sections for element '{el}' in the table, so mu cannot be computed")
     if sum(composition.values()) <= 0:
@@ -132,17 +168,17 @@ def mu_per_mm(composition: Mapping[str, float], density_g_cm3: float, wavelength
         mu (1/mm).
 
     Raises:
-        ValueError: If the density or wavelength is not positive, a weight is negative, the weights sum to zero, or
-            an element has no cross sections in the table.
+        ValueError: If the density or wavelength is not positive and finite, or the composition fails
+            :func:`check_composition`.
 
     Example:
         >>> round(mu_per_mm({"Fe": 100.0}, 7.874, 1.54), 4)
         0.1173
     """
-    if density_g_cm3 <= 0 or wavelength_A <= 0:
+    if not (math.isfinite(density_g_cm3) and density_g_cm3 > 0 and math.isfinite(wavelength_A) and wavelength_A > 0):
         raise ValueError(f"density and wavelength must be positive, got density {density_g_cm3!r} g/cm3 and "
                          f"wavelength {wavelength_A!r} A")  # fmt: skip
-    _check_elements(composition)
+    check_composition(composition)
     table = scattering_table()
     total = sum(composition.values())
     sigma_cm = 0.0
@@ -180,8 +216,8 @@ def parse_composition(text: str) -> dict[str, float]:
         Element symbol -> weight percent, e.g. ``{"Ni": 52.5, "Cr": 19.0, "Fe": 18.5}``.
 
     Raises:
-        ValueError: If a pair has no colon or no number, the composition is empty, or an element is not usable (see
-            :func:`mu_per_mm`).
+        ValueError: If a pair has no colon or no number, the composition is empty, or it fails
+            :func:`check_composition` (for example ``Fe:nan`` or an unknown symbol).
     """
     out: dict[str, float] = {}
     for token in text.split(","):
@@ -198,7 +234,7 @@ def parse_composition(text: str) -> dict[str, float]:
             raise ValueError(f"'{wt.strip()}' is not a number (element {sym})") from exc
     if not out:
         raise ValueError(f"the composition is empty, got {text!r}")
-    _check_elements(out)
+    check_composition(out)
     return out
 
 

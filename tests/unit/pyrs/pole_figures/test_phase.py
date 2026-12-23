@@ -518,3 +518,29 @@ def test_phase_replace_checks_again() -> None:
     # Act / Assert
     with pytest.raises(ValueError, match="density must be positive"):
         replace(phase, density_g_cm3=0.0)
+
+
+# ---------------------------------------------------------------- elements checked when the phase is made
+@pytest.mark.parametrize(("composition", "site", "match"), [
+    ({"Zz": 100.0}, "Cu", "unknown element 'Zz'"),
+    ({"Cu": 100.0}, "D", "element 'D' is not in the neutron cross-section table"),
+    ({"Cu": float("nan")}, "Cu", "weight percent for Cu must be a finite number"),
+])  # fmt: skip
+def test_phase_bad_element_raises(composition: dict[str, float], site: str, match: str) -> None:
+    # Arrange
+    cell = (3.6149, 3.6149, 3.6149, 90.0, 90.0, 90.0)
+
+    # Act / Assert
+    with pytest.raises(ValueError, match=match):
+        Phase(name="x", space_group="Fm-3m", cell=cell, sites=(Site(element=site, x=0.0, y=0.0, z=0.0),),
+              composition=composition, density_g_cm3=8.96)  # fmt: skip
+
+
+def test_from_cif_unknown_element_names_the_site(tmp_path: Path) -> None:
+    # Arrange
+    path = tmp_path / "zz.cif"
+    path.write_text(CU_CIF.replace("Cu1 Cu ", "Zz1 Zz "), encoding="utf-8")
+
+    # Act / Assert
+    with pytest.raises(ValueError, match=r"zz.cif: gemmi does not know the element of site Zz1"):
+        Phase.from_cif(path)

@@ -2,7 +2,7 @@
 
 import pytest
 
-from pyrs.pole_figures.core.neutron_xs import mu_per_mm, parse_composition
+from pyrs.pole_figures.core.neutron_xs import atomic_mass, element_symbol, mu_per_mm, parse_composition
 
 # ---------------------------------------------------------------- published neutron cross sections
 # Typed from V. F. Sears, Neutron News 3 (1992) 26-37, as tabulated by NIST
@@ -117,5 +117,52 @@ def test_parse_composition_unknown_element_raises() -> None:
     text = "Xx:10"
 
     # Act / Assert
-    with pytest.raises(ValueError, match="not in the neutron"):
+    with pytest.raises(ValueError, match="unknown element 'Xx'"):
         parse_composition(text)
+
+
+# ---------------------------------------------------------------- unknown elements and bad weights
+@pytest.mark.parametrize(("text", "match"), [
+    ("Zz:10, Fe:90", "unknown element 'Zz'"),
+    ("D:10, O:90", "element 'D' is not in the neutron cross-section table"),
+    ("Fe:nan", "weight percent for Fe must be a finite number of zero or more, got nan"),
+    ("Fe:inf", "weight percent for Fe must be a finite number of zero or more, got inf"),
+])  # fmt: skip
+def test_parse_composition_bad_entry_names_it(text: str, match: str) -> None:
+    # Arrange
+    typed = text
+
+    # Act / Assert
+    with pytest.raises(ValueError, match=match):
+        parse_composition(typed)
+
+
+def test_atomic_mass_unknown_symbol_raises() -> None:
+    # Arrange
+    symbol = "Zz"  # gemmi reads it as element X, of weight 1
+
+    # Act / Assert
+    with pytest.raises(ValueError, match="unknown element 'Zz'"):
+        atomic_mass(symbol)
+
+
+@pytest.mark.parametrize(("symbol", "want"), [("fe", "Fe"), ("FE", "Fe"), ("Fe2+", "Fe"), (" Al ", "Al")])
+def test_element_symbol_table_form(symbol: str, want: str) -> None:
+    # Arrange
+    given = symbol
+
+    # Act
+    got = element_symbol(given)
+
+    # Assert
+    assert got == want
+
+
+@pytest.mark.parametrize(("density", "wavelength"), [(float("nan"), 1.54), (7.87, float("inf"))])
+def test_mu_per_mm_not_finite_input_raises(density: float, wavelength: float) -> None:
+    # Arrange
+    composition = {"Fe": 100.0}
+
+    # Act / Assert
+    with pytest.raises(ValueError, match="density and wavelength must be positive"):
+        mu_per_mm(composition, density, wavelength)

@@ -37,7 +37,16 @@ from typing import Any
 import gemmi
 import numpy as np
 
-from .neutron_xs import AVOGADRO, DATA_PACKAGE, atomic_fractions, atomic_mass, mu_per_mm, scattering_table
+from .neutron_xs import (
+    AVOGADRO,
+    DATA_PACKAGE,
+    atomic_fractions,
+    atomic_mass,
+    check_composition,
+    element_symbol,
+    mu_per_mm,
+    scattering_table,
+)
 from .reflections import Reflection, ScatteringSite, bragg_two_theta, hkl_search_limit, reflection_families
 
 AVERAGE = "avg"  # site element meaning "the composition-weighted average atom" (alloys on one site)
@@ -82,7 +91,8 @@ class Phase:
 
     Raises:
         ValueError: If the cell is not six finite numbers with positive lengths and angles between 0 and 180 deg,
-            the composition is empty or the density is not positive.
+            the composition is empty or fails :func:`~.neutron_xs.check_composition`, a site element is not in the
+            neutron table (or has no coherent scattering length), or the density is not positive.
 
     Example:
         >>> al = Phase(name="Al", space_group="Fm-3m", cell=(4.0495, 4.0495, 4.0495, 90.0, 90.0, 90.0),
@@ -111,7 +121,13 @@ class Phase:
             raise ValueError(f"{self.name}: the cell angles must be between 0 and 180 deg, got {tuple(self.cell[3:])}")
         if not self.composition:
             raise ValueError(f"{self.name}: the composition is empty, got {self.composition!r}")
+        check_composition(self.composition)
         object.__setattr__(self, "composition", MappingProxyType(dict(self.composition)))
+        table = scattering_table()
+        for s in self.sites:
+            if s.element != AVERAGE and not np.isfinite(table[element_symbol(s.element)].b_coh_fm):
+                raise ValueError(f"{self.name}: no coherent scattering length for element '{s.element}' in the "
+                                 "neutron table")  # fmt: skip
         if not (np.isfinite(self.density_g_cm3) and self.density_g_cm3 > 0):
             raise ValueError(f"{self.name}: the density must be positive (g/cm3), got {self.density_g_cm3!r}")
 
@@ -203,6 +219,9 @@ class Phase:
         )
         if not sites:
             raise ValueError(f"{path}: no atom sites in the CIF")
+        unknown = [f"{s.label} ({s.type_symbol})" for s in st.sites if s.element.atomic_number == 0]
+        if unknown:
+            raise ValueError(f"{path}: gemmi does not know the element of site {', '.join(unknown)}")
         c = st.cell
         cell = (c.a, c.b, c.c, c.alpha, c.beta, c.gamma)
         mass: dict[str, float] = {}
@@ -280,7 +299,7 @@ class Phase:
         ops = self.spacegroup().operations()
         out = []
         for s in self.sites:
-            b = b_avg if s.element == AVERAGE else table[gemmi.Element(s.element).name].b_coh_fm
+            b = b_avg if s.element == AVERAGE else table[element_symbol(s.element)].b_coh_fm
             if not np.isfinite(b):
                 raise ValueError(f"no coherent scattering length for element '{s.element}' in the neutron table")
             pos: list[list[float]] = []
