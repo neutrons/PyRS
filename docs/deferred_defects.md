@@ -213,3 +213,27 @@ without renumbering.
   `TextureFittingModel.from_json(filename)` with one argument; it needs `(filename, fit_range_table)`, so the
   menu action raises `TypeError` out of a Qt slot (`texture_fitting_viewer.py:1186`, `texture_fitting_crtl.py:225`).
   Found while moving `from_json` onto the checked peak-range reader (#1147).
+- **DD-37**, 2026-11-25: the texture window's pole figures (`PoleFigureCalculator.rotate_project_q`) take
+  χ = 0 as φ along Q (He's convention). On the HB-2B cradle the φ axis is vertical at χ = 0 and lies along Q at
+  χ = 90° (ω = θ), checked with the cradle camera. For HB-2B data the poles then match `pyrs.pole_figures`
+  only with χ → 90° − χ and the axes relabeled ([ground_truths.md](ground_truths.md), "Path-length-corrected
+  pole figures"). Recorded, not changed: the fix is a production change that needs the maintainers' decision.
+
+  **NXstress (checked 2026-12-22): affected the same way.** The NXstress sample chain
+  (`_Sample.TRANSFORMATION_CHAIN`) was recovered from `rotate_project_q`, and
+  `test_sample.py::TestSampleTransformationChain::test_the_rotations_compose_in_write_order` pins the two
+  together. So an NXstress file of HB-2B data records χ in the same convention. At χ = 0 its φ axis is
+  horizontal, while the cradle's is vertical. With the logged χ, the pole it implies differs from the HB-2B
+  pole by up to |90° − 2χ|. That is 0° at χ = 45°, 30° at χ = 30° and 60°, and 90° at χ = 0° and 90°. The
+  median over a 5° × 15° grid is 50°, at all four IN718 settings of the reference runs. With χ → 90° − χ the
+  two agree to 1e-6°. Where the fix goes (`rotate_project_q`, the NXstress chain, or both) is the maintainers'
+  decision. NXstress files already written would need a note or a version flag.
+- **DD-38**, 2026-12-22: deferred from the review of #1165. None of these changes a result.
+  - Sixteen pole-figure modules are over 300 lines. The largest are the Data tab presenter (917 lines), the
+    Predict tab presenter (624), `core/odf.py` (501), the plot panel (426) and `core/stl_mesh.py` (425). They
+    could be split along their sections.
+  - There is no size limit on the inputs. A very large STL mesh or run file is read whole. `SampleMesh.trace`
+    also builds its full index of point and triangle pairs before it tests them, so memory grows with the job.
+    A limit, or tracing in pieces, would turn an out-of-memory failure into a clear message.
+  - `geometry.Mount` is a plain class. It has no setters since the slit offset was removed, but its attributes
+    can still be assigned. A frozen dataclass would make that impossible.
