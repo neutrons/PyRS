@@ -239,6 +239,9 @@ def read_run(path: str | Path) -> RunData:
     run_notes = [f"{name} moved by {np.ptp(d[k][done]):.3f} deg during the run{how}"
                  for k, name, how in (("omega", "omega", " (the median is used)"), ("2theta", "the arm 2theta", ""))
                  if np.ptp(d[k][done]) > MOTOR_TOL_DEG]  # fmt: skip
+    if not ok.all():
+        run_notes.append(f"{int((~ok).sum())} of {ok.size} 2theta bins left out of every sub-run: not finite in at "
+                         "least one sub-run used")  # fmt: skip
     return RunData(
         run=run_number(path),
         path=path,

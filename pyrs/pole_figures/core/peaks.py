@@ -49,6 +49,8 @@ FIT_MAX_EVALUATIONS = 20_000  # fit_peak: curve_fit's limit on function calls; a
 # Flags only (the values are still used)
 WEAK_PEAK_SIGMA = 5.0  # a summed peak below this net/sigma is flagged as weak (it is still used)
 MIN_FWHM_BINS = 2  # a summed-peak FWHM narrower than this many bins is flagged
+#: a step between kept 2theta bins above this many median steps means bins are missing there
+GAP_STEP_FACTOR = 1.5
 Method = Literal["window", "fit"]
 
 
@@ -271,6 +273,37 @@ class PeakIntensity:
     notes: list[str] = field(default_factory=list)
 
 
+def check_window_bins(x: FloatArray, *, center: float, half_width: float, hkl: str) -> None:
+    """
+    Refuse a peak window that has lost 2theta bins: dropped as not finite, or past the end of the 2theta range.
+
+    The window sum would then miss part of the peak without notice.
+
+    Args:
+        x: 2theta of the kept bins (deg), increasing.
+        center: Window center (deg).
+        half_width: Window half-width (deg).
+        hkl: hkl label, for the message.
+
+    Raises:
+        ValueError: If a step between kept bins inside the window is above ``GAP_STEP_FACTOR`` median steps, or the
+            window runs past the first or last bin.
+
+    Example:
+        >>> x = np.r_[np.arange(80.0, 89.0, 0.1), np.arange(89.5, 100.0, 0.1)]
+        >>> check_window_bins(x, center=89.2, half_width=0.6, hkl="200")  # doctest: +ELLIPSIS
+        Traceback (most recent call last):
+        ...
+        ValueError: {200}: the peak window 88.60 to 89.80 deg has lost 2theta bins ...
+    """
+    lo, hi = center - half_width, center + half_width
+    steps = np.diff(x)
+    gap = (steps > GAP_STEP_FACTOR * float(np.median(steps))) & (x[:-1] < hi) & (x[1:] > lo)
+    if gap.any() or lo < x[0] or hi > x[-1]:
+        raise ValueError(f"{{{hkl}}}: the peak window {lo:.2f} to {hi:.2f} deg has lost 2theta bins (not finite in "
+                         "a sub-run, or past the end of the 2theta range)")  # fmt: skip
+
+
 def measure_peaks(run: RunData, candidates: Iterable[tuple[str, float]], *, central_hw: float = CENTRAL_HALF_WIDTH_DEG,
                   method: Method = "window") -> list[PeakIntensity]:  # fmt: skip
     """
@@ -286,7 +319,8 @@ def measure_peaks(run: RunData, candidates: Iterable[tuple[str, float]], *, cent
         One entry per central peak.
 
     Raises:
-        ValueError: If method is unknown, or a central peak has no counts above the background.
+        ValueError: If method is unknown, a central peak has no counts above the background, or its window has lost
+            2theta bins (:func:`check_window_bins`).
     """
     if method not in typing.get_args(Method):
         raise ValueError(f"method must be one of {', '.join(typing.get_args(Method))}, got {method!r}")
@@ -297,6 +331,7 @@ def measure_peaks(run: RunData, candidates: Iterable[tuple[str, float]], *, cent
     for pk in central:
         c, fw = find_peak(x, ysum, pk.two_theta)
         half = WINDOW_FWHM * fw
+        check_window_bins(x, center=c, half_width=half, hkl=pk.hkl)
         if method == "fit":
             net = np.array([fit_peak(x, y[i], center=c, fwhm=fw, half_width=half) for i in range(len(t))])
         else:

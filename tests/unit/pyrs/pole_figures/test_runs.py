@@ -449,3 +449,20 @@ def test_position_log_of_the_wrong_length_says_why(tmp_path: Path) -> None:
     # Assert
     assert run.logged_position is None
     assert "vy log has 4 values for 6 sub-runs" in run.position_note
+
+
+# ---------------------------------------------------------------- bins not finite in a sub-run
+def test_read_run_notes_dropped_bins(tmp_path: Path) -> None:
+    # Arrange
+    path = write_reduced_run(tmp_path / "HB2B_10.h5")
+    with h5py.File(path, "r") as h:
+        y = h["reduced diffraction data/main"][()]
+    y[2, [5, 6, 7]] = np.nan
+    replace_dataset(path, "reduced diffraction data/main", y)
+
+    # Act
+    run = read_run(path)
+
+    # Assert
+    assert run.notes == ["3 of 200 2theta bins left out of every sub-run: not finite in at least one sub-run used"]
+    assert run.x.size == 197
