@@ -270,7 +270,6 @@ class Mount:
         s_phi: Sign applied to phi (from ``conv``).
         s_chi: Sign applied to chi (from ``conv``).
         M0: Sample-to-cradle rotation at chi 0, phi 0 (from ``conv``).
-        band_offset: Shift of the diffracted band center along e_x x kf (mm), set by :meth:`set_band_offset`.
 
     Example:
         >>> m = Mount(MountConventions(), omega=45.0, tth=90.0)
@@ -295,16 +294,6 @@ class Mount:
             self.kf = np.cos(t2) * self.ki + np.sin(t2) * (np.cos(e) * uh + np.sin(e) * np.array([1.0, 0.0, 0.0]))
         q = self.kf - self.ki
         self.q: FloatArray = q / np.linalg.norm(q)
-        self.band_offset = 0.0  # mm along e_x x kf; see set_band_offset
-
-    def set_band_offset(self, offset_mm: float) -> None:
-        """
-        Shift the diffracted band off the gauge center (``gauge.set_slit_offset`` computes the shift).
-
-        Args:
-            offset_mm: Shift of the band center along e_x x kf (mm). 0 centers the band on the gauge.
-        """
-        self.band_offset = float(offset_mm)
 
     def R(self, chi: float, phi: float) -> FloatArray:  # noqa: N802 (physics notation)
         """

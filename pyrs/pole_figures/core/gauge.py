@@ -1,7 +1,7 @@
 """
 Gauge volume Monte Carlo and the attenuation-weighted intensity factor F.
 
-Ported from the reference script (``gauge_points``, ``set_slit_offset``, ``intensity_factor``, ``beam_value``)
+Ported from the reference script (``gauge_points``, ``intensity_factor``, ``beam_value``)
 with the same numerics.
 
 The gauge is the incident beam (width x height) crossed with the diffracted-slit band (width), sampled by uniform
@@ -12,9 +12,8 @@ volume inside the sample. The correction is F(0, 0) / F.
 Typical workflow:
 
 1. Build a :class:`~.geometry.Mount` for the plane's omega and 2theta.
-2. Optionally shift the diffracted band with :func:`set_slit_offset`.
-3. Draw the gauge points once with :func:`gauge_points`.
-4. Call :func:`intensity_factor` at each cradle chi, phi (or ``parallel.intensity_factors`` for many).
+2. Draw the gauge points once with :func:`gauge_points`.
+3. Call :func:`intensity_factor` at each cradle chi, phi (or ``parallel.intensity_factors`` for many).
 
 Example:
     >>> mesh = SampleMesh.from_stl("sample.stl")  # doctest: +SKIP
@@ -34,7 +33,7 @@ from typing import Any, Final
 import numpy as np
 import numpy.typing as npt
 
-from .geometry import Mount, MountConventions
+from .geometry import Mount
 from .stl_mesh import SampleMesh
 from .types import FloatArray
 
@@ -62,7 +61,7 @@ def gauge_points(
     diffracted band (width across kf). The points are uniform in it.
 
     Args:
-        m: Beams for this omega and 2theta. ``m.band_offset`` shifts the diffracted band (see ``set_slit_offset``).
+        m: Beams for this omega and 2theta.
         incident_width: Incident beam width in the scattering plane (mm).
         incident_height: Incident beam height along e_x (mm).
         diffracted_width: Diffracted (receiving) slit width (mm).
@@ -80,35 +79,7 @@ def gauge_points(
     wi, hi, wd = incident_width, incident_height, diffracted_width
     rng = np.random.default_rng(seed)
     s = rng.uniform(-0.5, 0.5, (n_points, 3)) * [wi, wd, hi]
-    if m.band_offset:
-        s[:, 1] += m.band_offset  # off-center peak: the band passes through the slit center, not the gauge center
     return np.linalg.solve(A, s.T).T, float(wi * wd * hi / abs(np.linalg.det(A)))
-
-
-def set_slit_offset(m: Mount, *, conv: MountConventions, omega: float, arm_tth: float, slit_mm: float) -> Mount:
-    """
-    Shift the diffracted band for a peak away from the arm angle.
-
-    A peak away from the arm angle is seen through the receiving slit along its own diffracted direction, so its band
-    is centered on the line through the slit center (``slit_mm`` along the arm direction from the rotation point).
-
-    Args:
-        m: Mount of the peak (its kf is the peak's diffracted direction). Changed in place.
-        conv: Mount conventions (beam side).
-        omega: Omega (deg).
-        arm_tth: Detector arm 2theta (deg).
-        slit_mm: Distance from the rotation point to the receiving slit (mm). 0 leaves ``m`` unchanged.
-
-    Returns:
-        ``m``, with ``band_offset`` (mm, along e_x x kf) set by ``Mount.set_band_offset``.
-    """
-    if not slit_mm:
-        return m
-    w, ta = np.radians(omega), np.radians(arm_tth)
-    k_arm = np.array([0.0, conv.sb * np.cos(ta - w), np.sin(ta - w)])
-    nf = np.cross([1.0, 0, 0], m.kf)
-    m.set_band_offset(float(np.dot(nf / np.linalg.norm(nf), slit_mm * k_arm)))
-    return m
 
 
 @dataclass(frozen=True, kw_only=True)
