@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from pyrs.pole_figures.core.combine import combine, combine_by_hkl
+from pyrs.pole_figures.core.correction import Beams
 from pyrs.pole_figures.core.geometry import Mount
 from pyrs.pole_figures.core.polefig import PolePeak
 from tests.util.pole_figures_helpers import synthetic_pole_figure
@@ -231,3 +232,26 @@ def test_combine_omega_within_tolerance_kept() -> None:
 
     # Assert
     assert (c.omega, c.chi_offset_deg) == (a.omega, a.chi_offset_deg)
+
+
+# ---------------------------------------------------------------- notes and beams of the parts
+def test_combine_keeps_each_parts_notes() -> None:
+    # Arrange
+    a, b = split(synthetic_pole_figure(), 20)
+    a = replace(a, notes="weak peak: summed net/sigma 3.1 (below 5)")
+
+    # Act
+    c = combine([a, b], reference=a.run)
+
+    # Assert
+    assert c.notes.endswith("; run 2001: weak peak: summed net/sigma 3.1 (below 5)")
+
+
+def test_combine_different_beams_raises() -> None:
+    # Arrange
+    a, b = split(synthetic_pole_figure(), 20)
+    b = replace(b, beams=Beams(incident_width=2.0))
+
+    # Act / Assert
+    with pytest.raises(ValueError, match="different beam or slit sizes"):
+        combine([a, b], reference=a.run)
