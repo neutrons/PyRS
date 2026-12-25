@@ -15,6 +15,9 @@ Workflow:
 3. The two project files are read with h5py (neither side's reader is used) and compared, sub-run by sub-run.
 4. ``<run>_comparison.csv`` holds one row per compared item; ``<run>_largest.csv`` and the terminal hold the
    largest differences of each category and where they are.
+5. ``<run>_inputs.json`` records what was compared: each side's ref and commit, or its source tree and the
+   sha256 of its ``pyrs/**/*.py``, the run, and the calibration, mask and vanadium files with their sha256. If
+   one of those three files changes during the reductions, no table or record is written.
 
 Example, from the repository root::
 
@@ -25,7 +28,9 @@ Example, from the repository root::
 """
 
 import csv
+import hashlib
 import io
+import json
 import os
 import subprocess
 import sys
@@ -465,6 +470,38 @@ def export_source(ref: str, *, destination: Path) -> Tuple[Path, str]:
     return tree, commit
 
 
+def describe_file(file_name: Optional[Path]) -> Optional[Dict[str, str]]:
+    """The record of one input file: where it is and what it holds.
+
+    Args:
+        file_name: an input file, or None where the reduction was given none.
+
+    Returns:
+        dict: ``path`` and ``sha256``, or None if there is no file.
+    """
+    if file_name is None:
+        return None
+    with open(file_name, "rb") as handle:
+        digest = hashlib.file_digest(handle, "sha256").hexdigest()
+    return {"path": str(file_name.resolve()), "sha256": digest}
+
+
+def hash_source(tree: Path) -> str:
+    """A content hash of a source tree's Python files, which needs no git.
+
+    Args:
+        tree: folder holding the ``pyrs`` package.
+
+    Returns:
+        str: sha256 over each ``pyrs/**/*.py`` file's path in the tree and content, in path order.
+    """
+    digest = hashlib.sha256()
+    for file_name in sorted(tree.glob("pyrs/**/*.py")):
+        content = hashlib.sha256(file_name.read_bytes()).hexdigest()
+        digest.update(f"{file_name.relative_to(tree).as_posix()}\0{content}\n".encode())
+    return digest.hexdigest()
+
+
 def reduce_side(
     source_root: Path,
     *,
@@ -545,17 +582,24 @@ def main(
     run_dir = work_dir / run_name
     table = run_dir / f"{run_name}_comparison.csv"
     largest = run_dir / f"{run_name}_largest.csv"
-    for stale in (table, largest):  # a failed rerun must not leave an earlier run's tables
+    record = run_dir / f"{run_name}_inputs.json"
+    for stale in (table, largest, record):  # a failed rerun must not leave an earlier run's outputs
         stale.unlink(missing_ok=True)
 
+    # hashed before reducing, so that the record holds what the reductions were given
+    files = {"calibration": calibration, "mask": mask, "vanadium": vanadium}
+    hashed = {name: describe_file(path) for name, path in files.items()}
+    inputs: Dict[str, object] = {"run": str(run_file.resolve()), **hashed}
     outputs = []
     for side, ref, source in (("old", old_ref, old_source), ("new", new_ref, new_source)):
         if source is None:
             tree, commit = export_source(ref, destination=work_dir / "source")
             click.echo(f"{side}: {ref} at {commit}")
+            inputs[side] = {"ref": ref, "commit": commit}
         else:
             tree = source.resolve()
             click.echo(f"{side}: source tree {tree}")
+            inputs[side] = {"source_tree": str(tree), "pyrs_sha256": hash_source(tree)}
         outputs.append(
             reduce_side(
                 tree,
@@ -567,11 +611,15 @@ def main(
             )
         )
 
+    changed = [str(path) for name, path in files.items() if describe_file(path) != hashed[name]]
+    if changed:
+        raise RuntimeError(f"changed during the reductions, so the sides may differ in their inputs: {changed}")
     rows = compare_items(read_project_file(outputs[0]), read_project_file(outputs[1]))
     write_csv(table, rows)
     write_csv(largest, largest_differences(rows, top=top))
+    record.write_text(json.dumps(inputs, indent=2) + "\n")
     click.echo(summarize(rows))
-    click.echo(f"table: {table}\nlargest differences: {largest}")
+    click.echo(f"table: {table}\nlargest differences: {largest}\ninputs: {record}")
 
 
 if __name__ == "__main__":
