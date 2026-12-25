@@ -221,3 +221,8 @@ without renumbering.
   is UTC without a zone, and `datetime.fromisoformat(...).astimezone()` (`pyrs/utilities/NXstress/NXstress.py`) reads it
   as local time: run 2246 started 12:13:56-04:00, the log holds 16:13:56, and it would be written 16:13:56-04:00.
   Reachable since DD-40 was fixed. Found in #1148.
+- **DD-43**, 2026-12-23: the detector calibration window's progress timer (`TimmerWorker.run`,
+  `pyrs/interface/threading/worker_pool.py`) never emits `finished`, so `WorkerPool` never releases its thread: each
+  Calibrate keeps one of the 8 slots, and the 9th in a session is queued and never starts, leaving the window's
+  controls disabled (reproduced on the pool with stand-in jobs, not clicked through). The timer also reports once more
+  up to 10 s after it is stopped. Found in #1223.
