@@ -4,6 +4,7 @@ import atexit
 import numpy as np
 import os
 import pytest
+import qtpy  # noqa: F401  (qtpy picks the Qt binding before pytest-qt does, as in the application)
 import shutil
 import tempfile
 
