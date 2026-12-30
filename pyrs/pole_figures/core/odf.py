@@ -451,8 +451,8 @@ def compute(csv_files: Sequence[str | Path], *, cell: Sequence[float], phase_nam
         return {h: PFGrid(h, po, az, poles, np.asarray(odf.radon(miller(h), v3(poles)), float).ravel()) for h in hkls}
 
     def section(step: float) -> tuple[FloatArray, FloatArray, FloatArray]:
-        p1 = np.arange(0.0, 360.0 + step / 2, step)
-        PP = np.arange(0.0, 90.0 + step / 2, step)
+        p1 = np.arange(0.0, 360.0 + step / 2, step, dtype=np.float64)
+        PP = np.arange(0.0, 90.0 + step / 2, step, dtype=np.float64)
         g1, gP = np.meshgrid(p1, PP)  # rows: Phi, columns: phi1 (phi1 fastest when flattened)
         ori = mt.orientation.byEuler(g1.ravel() * deg, gP.ravel() * deg, np.full(g1.size, opts.phi2_deg) * deg,
                                      cs, ss)  # fmt: skip
