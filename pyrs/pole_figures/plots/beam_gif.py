@@ -252,7 +252,7 @@ def _write_gif(path: Path, mesh: SampleMesh, *, track: Track, center: npt.ArrayL
             progress(done / n * FRAMES_DONE, f"{{{hkl}}} GIF: {done} of {n} frames ({n_proc} processes)")
 
         run_chunks(chunks, init=gif_worker.init, task=gif_worker.render,
-                   payload=pickle.dumps((mesh, renderer_kw, order)),
+                   payload=pickle.dumps((mesh, renderer_kw, order, gif_worker.caller_style())),
                    workers=n_proc, on_done=on_done)  # fmt: skip
     progress(WRITING, "Writing the GIF...")
     _save_gif(path, [f for f in frames if f is not None], settings.fps)

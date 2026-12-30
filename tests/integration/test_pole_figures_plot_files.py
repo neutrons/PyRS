@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 from typing import Any
 
+import matplotlib
 import numpy as np
 import openpyxl
 import pytest
@@ -191,18 +192,21 @@ def test_save_figure_failed_save_leaves_no_file(tmp_path: Path, monkeypatch: pyt
 
 # ---------------------------------------------------------------- beam-path GIFs
 @pytest.mark.timeout(120)
-def test_beam_path_gif_parallel_frames_equal_serial(tmp_path: Path) -> None:
+@pytest.mark.parametrize("style", [{}, {"lines.linewidth": 4.0, "axes.linewidth": 3.0, "font.size": 14.0}],
+                         ids=["defaults", "changed"])  # fmt: skip
+def test_beam_path_gif_parallel_frames_equal_serial(style: dict[str, float], tmp_path: Path) -> None:
     # Arrange: a 30 x 30 deg grid (37 orientations), drawn in one process and in two
     pred = predict(slab_mesh(), center=SLAB_CENTER_MM, conv=CONV, planes=[Plane("200", 57.0, 28.5)], beams=Beams(),
                    mu=0.14, grid=Grid(30, 30), cutoff=3.0, n_points=300)  # fmt: skip
     q = pred.planes[0]
     a, b = tmp_path / "serial.gif", tmp_path / "parallel.gif"
 
-    # Act
-    n_serial = predicted_beam_gif(a, slab_mesh(), plane=q, center=SLAB_CENTER_MM, beams=Beams(), cutoff=3.0,
-                                  settings=GifSettings(dpi=40, workers=1))  # fmt: skip
-    predicted_beam_gif(b, slab_mesh(), plane=q, center=SLAB_CENTER_MM, beams=Beams(), cutoff=3.0,
-                       settings=GifSettings(dpi=40, workers=2))  # fmt: skip
+    # Act: with the caller's matplotlib settings changed, as another window of the app may do
+    with matplotlib.rc_context(style):
+        n_serial = predicted_beam_gif(a, slab_mesh(), plane=q, center=SLAB_CENTER_MM, beams=Beams(), cutoff=3.0,
+                                      settings=GifSettings(dpi=40, workers=1))  # fmt: skip
+        predicted_beam_gif(b, slab_mesh(), plane=q, center=SLAB_CENTER_MM, beams=Beams(), cutoff=3.0,
+                           settings=GifSettings(dpi=40, workers=2))  # fmt: skip
 
     # Assert
     with Image.open(a) as ia, Image.open(b) as ib:
