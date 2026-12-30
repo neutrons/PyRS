@@ -251,7 +251,8 @@ def predict_plane(
     all_chi: list[float] = []
     all_phi: list[float] = []
     for c, f in zip(chi, phi, strict=True):
-        trial = np.arange(0.0, 360.0, float(best_phi_step)) if best_phi and phi_is_free(m, float(c)) else None
+        free = best_phi and phi_is_free(m, float(c))
+        trial = np.arange(0.0, 360.0, float(best_phi_step), dtype=np.float64) if free else None
         ph = [*trial, f] if trial is not None else [f]
         spans.append((len(all_chi), trial))
         all_chi += [float(c)] * len(ph)

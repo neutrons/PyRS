@@ -376,7 +376,7 @@ def _position_note(pos: FloatArray, notes: list[str]) -> str:
     """The notes, plus a count of sub-runs without a full position when some sub-runs have one."""
     full = np.isfinite(pos).all(axis=1)
     if full.any() and not full.all():
-        notes = [*notes, f"{int((~full).sum())} of {len(full)} sub-runs have no full vx, vy, vz"]
+        notes = [*notes, f"{int((~full).sum())} of {pos.shape[0]} sub-runs have no full vx, vy, vz"]
     elif not full.any() and np.isfinite(pos).any() and not notes:
         notes = [*notes, "no sub-run has all of vx, vy, vz"]
     return "; ".join(notes)
