@@ -173,7 +173,7 @@ def test_table_scan_figure_chi_offset_colors_count_times(pred_offset: Prediction
     # Assert: the kept cells span the colors of the shortest and the longest count time
     ax = fig.axes[0]
     (kept,) = [c for c in ax.collections if isinstance(c, PolyCollection) and not c.get_hatch()]
-    colors = {tuple(np.round(c, 6)) for c in np.array(kept.get_facecolor(), dtype=float)}
+    colors: set[tuple[float, ...]] = {tuple(c) for c in np.round(np.asarray(kept.get_facecolor(), float), 6).tolist()}
     assert counts.max() > counts.min()
     assert tuple(np.round(TIME_CMAP(0.0), 6)) in colors and tuple(np.round(TIME_CMAP(1.0), 6)) in colors
 
