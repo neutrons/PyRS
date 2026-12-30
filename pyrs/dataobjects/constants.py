@@ -64,3 +64,11 @@ class HidraConstants:
     TEMPERATURE = "temperature"
     STRESS_FIELD = "stress field"
     STRESS_FIELD_DIRECTION = "stress field direction"
+
+    # Goniometer and slit logs of HB-2B (their names in reduced project files)
+    CHI = "chi"
+    PHI = "phi"
+    OMEGA = "omega"
+    ARM_TWO_THETA = "2theta"  # the detector arm angle; same string as TWO_THETA, the reduced data's 2theta axis
+    INCIDENT_SLIT_X_GAP = "ISR:X:Gap"  # incident slit width (mm)
+    INCIDENT_SLIT_Y_GAP = "ISR:Y:Gap"  # incident slit height (mm)
